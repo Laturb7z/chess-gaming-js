@@ -105,7 +105,10 @@ export function setupOnlineLobby(callbacks = {}) {
   try { nameInput.value = cleanName(sessionStorage.getItem(nameKey) ?? localStorage.getItem(nameKey)); } catch {}
   const selectedName = () => {
     const name = cleanName(nameInput.value);
-    try { sessionStorage.setItem(nameKey, name); localStorage.setItem(nameKey, name); } catch {}
+    try {
+      sessionStorage.setItem(nameKey, name);
+      localStorage.setItem(nameKey, name);
+    } catch {}
     return name;
   };
   nameInput.addEventListener('input', selectedName);
@@ -153,17 +156,17 @@ export function setupOnlineLobby(callbacks = {}) {
   }
   
   // Inicia o monitoramento de presença do jogador na sala
-  function startPresence(svc, code, side) {
+  function startPresence(svc, code) {
     const generation = ++presenceGeneration;
     if (presenceUnsubscribe) presenceUnsubscribe();
     const connection = svc.db.ref(svc.database, '.info/connected');
-    const playerPath = svc.db.ref(svc.database, `rooms/${code}/players/${side}/connected`);
+    const playerPath = svc.db.ref(svc.database, `rooms/${code}/presence/${sessionId}`);
     presenceUnsubscribe = svc.db.onValue(connection, async snapshot => {
       if (!snapshot.val() || generation !== presenceGeneration) return;
       const registration = svc.db.onDisconnect(playerPath);
       try {
         await registration.set(false);
-        if (generation !== presenceGeneration || room !== code || ownSide !== side) {
+        if (generation !== presenceGeneration || room !== code) {
           await registration.cancel();
           return;
         }
@@ -174,7 +177,7 @@ export function setupOnlineLobby(callbacks = {}) {
         );
       } catch (error) {
         if (generation !== presenceGeneration ||
-          room !== code || ownSide !== side) return;
+          room !== code) return;
         
         console.error('[PvP] Presença:', error);
         message(`Erro ao registrar presença: ${error.message}`);
@@ -187,13 +190,22 @@ export function setupOnlineLobby(callbacks = {}) {
     const path = svc.db.ref(svc.database, `rooms/${code}`);
     try {
       await svc.db.runTransaction(path, data => {
-        if (!data || data.players?.[disconnectedSide]?.connected !== false) return;
+        const player = data?.players?.[disconnectedSide];
+        
+        if (!player || (player.connected !== false &&
+            data.presence?.[player.sessionId] !== false)) return;
+        
+        const players = {
+          ...data.players,
+          [disconnectedSide]: { ...player, connected: false }
+        };
         if (data.status === 'waiting') return null;
         if (!['ready', 'reconnecting'].includes(data.status)) return;
         
         if (data.status === 'reconnecting' && data.rejoinable === true) {
           return {
             ...data,
+            players,
             status: 'interrupted',
             reconnect: null,
             interruptedBy: disconnectedSide,
@@ -204,6 +216,7 @@ export function setupOnlineLobby(callbacks = {}) {
         
         return {
           ...data,
+          players,
           outcome: departureResult(data, disconnectedSide),
           status: 'interrupted',
           reconnect: null,
@@ -312,8 +325,18 @@ export function setupOnlineLobby(callbacks = {}) {
         if (type === 'reconnect-accept') {
           const accepted = { ...(reconnect.accepted || {}), [ownSide]: true };
           if (accepted.white && accepted.black) {
+            const players = current.players;
+            
+            if (!players?.white || !players?.black || ['white', 'black'].some(side =>
+                players[side].connected === false ||
+                current.presence?.[players[side].sessionId] === false)) return;
+            
+            const swap = ['white', 'black'].includes(reconnect.preferredSide) &&
+              reconnect.preferredSide !== reconnect.from;
+            
             return {
               ...current,
+              players: swap ? { white: players.black, black: players.white } : players,
               status: 'ready',
               reconnect: null,
               match: null,
@@ -370,6 +393,16 @@ export function setupOnlineLobby(callbacks = {}) {
         return { ...current, drawOffer: null };
       }
     }, { applyLocally: false });
+    
+    if (!result.committed && type.startsWith('reconnect-')) {
+      console.warn('[PvP] Transação de reconexão não concluída:', {
+        type,
+        ownSide,
+        status: result.snapshot.val()?.status,
+        reconnect: result.snapshot.val()?.reconnect
+      });
+    }
+    
     return result.committed;
   }
   
@@ -505,9 +538,23 @@ export function setupOnlineLobby(callbacks = {}) {
         
         const players = data.players || {};
         
+        // Atualiza a cor atribuída ao jogador após a reconexão
+        const assigned = ['white', 'black'].find(side =>
+          isOwnPlayer(players[side], svc.authentication.currentUser.uid)
+        );
+        
+        if (assigned && assigned !== ownSide) {
+          ownSide = assigned;
+          readyNotified = false;
+        }
+        
         // Processa desconexões por transação para preservar alterações simultâneas
         for (const side of ['white', 'black']) {
-          if (players[side]?.connected === false && ['waiting', 'ready', 'reconnecting'].includes(data.status)) {
+          if (
+            players[side] &&
+            (players[side].connected === false ||
+              data.presence?.[players[side].sessionId] === false) && ['waiting', 'ready', 'reconnecting'].includes(data.status)
+          ) {
             void markInterrupted(svc, roomCode, side);
             break;
           }
@@ -687,6 +734,7 @@ export function setupOnlineLobby(callbacks = {}) {
             return {
               createdAt: Date.now(),
               status: 'waiting',
+              round: 0,
               variant: selection.variant,
               chess960Position: selection.chess960Position,
               timeControl,
@@ -719,7 +767,7 @@ export function setupOnlineLobby(callbacks = {}) {
       input.value = id;
       
       watch(svc, id);
-      startPresence(svc, id, ownSide);
+      startPresence(svc, id);
       
     } catch (error) {
       console.error('[PvP] Criar sala:', error);
@@ -790,6 +838,13 @@ export function setupOnlineLobby(callbacks = {}) {
         throw lobbyEntryError('unavailable', entryUnavailableText(data));
       }
       
+      // Define a preferência de cor para a próxima partida
+      const preference = colorInputs.find(input => input.checked)?.value;
+      
+      const preferredSide = ['white', 'black'].includes(preference) ?
+        preference :
+        (crypto.getRandomValues(new Uint8Array(1))[0] < 128 ? 'white' : 'black');
+      
       const reconnectId = crypto.randomUUID();
       const reconnectExpiresAt = Date.now() + 60000;
       
@@ -816,7 +871,11 @@ export function setupOnlineLobby(callbacks = {}) {
             connected: true
           };
           
-          return { ...existing, players };
+          return {
+            ...existing,
+            players,
+            presence: { ...existing.presence, [sessionId]: true }
+          };
         }
         
         if (
@@ -831,10 +890,12 @@ export function setupOnlineLobby(callbacks = {}) {
           return {
             ...existing,
             players,
+            presence: { ...existing.presence, [sessionId]: true },
             status: 'reconnecting',
             reconnect: {
               id: reconnectId,
               from: returning,
+              preferredSide,
               accepted: {
                 [returning]: true
               },
@@ -845,8 +906,7 @@ export function setupOnlineLobby(callbacks = {}) {
         
         if (
           existing.status !== 'waiting' ||
-          Boolean(players.white) === Boolean(players.black) ||
-          ['white', 'black'].some(side => isOwnPlayer(players[side], uid))
+          Boolean(players.white) === Boolean(players.black) || ['white', 'black'].some(side => isOwnPlayer(players[side], uid))
         ) {
           return;
         }
@@ -890,7 +950,7 @@ export function setupOnlineLobby(callbacks = {}) {
       input.value = id;
       
       watch(svc, id);
-      startPresence(svc, id, ownSide);
+      startPresence(svc, id);
       
       
     } catch (error) {

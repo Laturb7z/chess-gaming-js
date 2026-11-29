@@ -14,7 +14,7 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 - Pré-moves nos modos compatíveis
 - Histórico de lances, replay, análise de variantes e exportação FEN e PGN
 - Estatísticas, partidas arquivadas e retomada de partidas salvas
-- Importação de PGN por arquivo ou texto, com replay e análise, sem contabilizar as partidas importadas nas estatísticas de resultados. Os relógios das partidas importadas exibem `--:--`
+- Importação de FEN por texto e PGN por arquivo ou texto, com replay e análise, sem contabilizar as partidas importadas nas estatísticas de resultados. Os relógios das partidas importadas exibem `--:--`
 - Análise de lances, precisão, barra de avaliação e sugestões da Engine
 - Animações e feedback visual dos movimentos 
 
