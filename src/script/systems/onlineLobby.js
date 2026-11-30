@@ -7,6 +7,8 @@ const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 let servicesPromise = null;
 
 const sessionId = crypto.randomUUID();
+const WAITING_ROOM_TIMEOUT = 5 * 60 * 1000;
+const WAITING_SESSION_KEY = 'chess-gaming-js:waiting-session:';
 
 // Inicializa a autenticação e o banco de dados do Firebase
 async function services() {
@@ -33,7 +35,7 @@ async function services() {
       app.initializeApp(firebaseConfig);
     
     const authentication = auth.initializeAuth(firebaseApp, {
-      persistence: auth.browserSessionPersistence
+      persistence: auth.browserLocalPersistence
     });
     
     await authentication.authStateReady();
@@ -76,6 +78,93 @@ function isOwnPlayer(player, uid) {
   
   return player.uid === uid &&
     player.sessionId === sessionId;
+}
+
+// Verifica se o participante está conectado à sala
+function isPlayerConnected(data, side) {
+  const player = data.players?.[side];
+  
+  return Boolean(
+    player &&
+    player.connected !== false &&
+    data.presence?.[player.sessionId] === true
+  );
+}
+
+// Verifica se a sala em espera ultrapassou o prazo de retorno
+function isWaitingRoomExpired(data) {
+  if (data.status !== 'waiting') return false;
+  
+  const creator = data.players?.[data.creatorSide];
+  
+  if (!creator) return false;
+  
+  const disconnectedAt =
+    data.disconnectedAt?.[creator.sessionId];
+  
+  return (
+    data.presence?.[creator.sessionId] === false &&
+    Number.isFinite(disconnectedAt) &&
+    Date.now() - disconnectedAt >= WAITING_ROOM_TIMEOUT
+  );
+}
+
+// Preserva a referência da sessão anterior durante recarregamentos
+function saveWaitingSession(code) {
+  try {
+    sessionStorage.setItem(
+      WAITING_SESSION_KEY + code,
+      sessionId
+    );
+  } catch {}
+}
+
+// Recupera a referência da sessão anterior da sala
+function getWaitingSession(code) {
+  try {
+    return sessionStorage.getItem(
+      WAITING_SESSION_KEY + code
+    );
+  } catch {
+    return null;
+  }
+}
+
+// Remove a referência da sessão ao sair voluntariamente
+function clearWaitingSession(code) {
+  try {
+    sessionStorage.removeItem(
+      WAITING_SESSION_KEY + code
+    );
+  } catch {}
+}
+
+// Identifica a vaga reservada para o jogador
+function findWaitingSide(data, uid, code) {
+  const previousSession = getWaitingSession(code);
+  
+  const sides = ['white', 'black'].filter(side =>
+    data.players?.[side]?.uid === uid
+  );
+  
+  // Prioriza a sessão atual ou a sessão anterior da página
+  const reserved = sides.find(side =>
+    data.players[side].sessionId === sessionId ||
+    data.players[side].sessionId === previousSession
+  );
+  
+  if (reserved) return reserved;
+  
+  // Recupera uma vaga desconectada quando não há ambiguidade
+  const disconnected = sides.filter(side =>
+    data.presence?.[data.players[side].sessionId] === false
+  );
+  
+  if (disconnected.length === 1) {
+    return disconnected[0];
+  }
+  
+  return null;
 }
 
 // Cria o registro de um participante com UID e identificador de sessão
@@ -155,34 +244,128 @@ export function setupOnlineLobby(callbacks = {}) {
     }
   }
   
-  // Inicia o monitoramento de presença do jogador na sala
+  /// Inicia o monitoramento de presença do jogador na sala
   function startPresence(svc, code) {
     const generation = ++presenceGeneration;
+    
     if (presenceUnsubscribe) presenceUnsubscribe();
-    const connection = svc.db.ref(svc.database, '.info/connected');
-    const playerPath = svc.db.ref(svc.database, `rooms/${code}/presence/${sessionId}`);
-    presenceUnsubscribe = svc.db.onValue(connection, async snapshot => {
-      if (!snapshot.val() || generation !== presenceGeneration) return;
-      const registration = svc.db.onDisconnect(playerPath);
-      try {
-        await registration.set(false);
-        if (generation !== presenceGeneration || room !== code) {
-          await registration.cancel();
-          return;
-        }
-        disconnectRegistration = registration;
-        await svc.db.runTransaction(
-          playerPath,
-          () => true, { applyLocally: false }
-        );
-      } catch (error) {
-        if (generation !== presenceGeneration ||
-          room !== code) return;
-        
-        console.error('[PvP] Presença:', error);
-        message(`Erro ao registrar presença: ${error.message}`);
-      }
-    }, error => console.error('[PvP] Conexão Firebase:', error));
+    
+    const connection = svc.db.ref(
+      svc.database,
+      '.info/connected'
+    );
+    
+    const path = svc.db.ref(
+      svc.database,
+      `rooms/${code}`
+    );
+    
+    presenceUnsubscribe = svc.db.onValue(
+      connection,
+      async snapshot => {
+          if (
+            !snapshot.val() ||
+            generation !== presenceGeneration ||
+            room !== code
+          ) return;
+          
+          const registration = svc.db.onDisconnect(path);
+          
+          try {
+            await registration.update({
+              [`presence/${sessionId}`]: false,
+              [`disconnectedAt/${sessionId}`]: svc.db.serverTimestamp()
+            });
+            
+            if (
+              generation !== presenceGeneration ||
+              room !== code
+            ) {
+              await registration.cancel();
+              return;
+            }
+            
+            disconnectRegistration = registration;
+            
+            const initial = (await svc.db.get(path)).val();
+            
+            if (!initial) return;
+            
+            const uid = svc.authentication.currentUser.uid;
+            
+            const result = await svc.db.runTransaction(path, data => {
+              if (data === null) data = initial;
+              
+              if (
+                !data ||
+                generation !== presenceGeneration ||
+                room !== code
+              ) return;
+              
+              const side = ['white', 'black'].find(color =>
+                isOwnPlayer(data.players?.[color], uid)
+              );
+              
+              if (!side || isWaitingRoomExpired(data)) return;
+              
+              const presence = {
+                ...data.presence,
+                [sessionId]: true
+              };
+              
+              const disconnectedAt = {
+                ...data.disconnectedAt
+              };
+              
+              delete disconnectedAt[sessionId];
+              
+              const updated = {
+                ...data,
+                presence,
+                disconnectedAt
+              };
+              
+              if (data.status === 'waiting') {
+                updated.players = {
+                  ...data.players,
+                  [side]: {
+                    ...data.players[side],
+                    connected: true
+                  }
+                };
+                
+                if (
+                  isPlayerConnected(updated, 'white') &&
+                  isPlayerConnected(updated, 'black')
+                ) {
+                  updated.status = 'ready';
+                }
+              }
+              
+              return updated;
+            }, { applyLocally: false });
+            
+            if (
+              generation !== presenceGeneration ||
+              room !== code
+            ) return;
+            
+            if (!result.committed) {
+              message('Não foi possível confirmar sua conexão.');
+            }
+            
+          } catch (error) {
+            if (
+              generation !== presenceGeneration ||
+              room !== code
+            ) return;
+            
+            console.error('[PvP] Presença:', error);
+            message(`Erro ao registrar presença: ${error.message}`);
+          }
+        },
+        error => console.error('[PvP] Conexão Firebase:', error)
+    );
   }
   
   // Registra a interrupção da sala, evitando resultados duplicados por transação
@@ -199,7 +382,7 @@ export function setupOnlineLobby(callbacks = {}) {
           ...data.players,
           [disconnectedSide]: { ...player, connected: false }
         };
-        if (data.status === 'waiting') return null;
+        if (data.status === 'waiting') return;
         if (!['ready', 'reconnecting'].includes(data.status)) return;
         
         if (data.status === 'reconnecting' && data.rejoinable === true) {
@@ -553,7 +736,7 @@ export function setupOnlineLobby(callbacks = {}) {
           if (
             players[side] &&
             (players[side].connected === false ||
-              data.presence?.[players[side].sessionId] === false) && ['waiting', 'ready', 'reconnecting'].includes(data.status)
+              data.presence?.[players[side].sessionId] === false) && ['ready', 'reconnecting'].includes(data.status)
           ) {
             void markInterrupted(svc, roomCode, side);
             break;
@@ -675,16 +858,29 @@ export function setupOnlineLobby(callbacks = {}) {
         current.textContent =
           `Sala: ${roomCode} · ${members}/2 jogadores`;
         
-        if (members === 2) {
-          message(
-            'Dois jogadores conectados! ' +
-            'Sala pronta para a próxima fase.'
+        if (data.status === 'waiting') {
+          const timeoutMinutes = WAITING_ROOM_TIMEOUT / 60000;
+          const creatorConnected = isPlayerConnected(
+            data,
+            data.creatorSide
           );
-        } else {
-          message(
-            'Aguardando o segundo jogador. ' +
-            'Compartilhe o código da sala.'
-          );
+          
+          if (members === 2) {
+            message(
+              creatorConnected ?
+              'Aguardando a conexão do convidado.' :
+              `Aguardando o retorno do criador. ` +
+              `A sala expira após ${timeoutMinutes} minutos de desconexão.`
+            );
+          } else {
+            message(
+              'Compartilhe o código da sala, ' +
+              `caso se desconecte, você terá ${timeoutMinutes} minutos para retornar, ` +
+              'após esse prazo, o código da sala expirará.'
+            );
+          }
+        } else if (members === 2) {
+          message('Dois jogadores conectados! Iniciando partida.');
         }
       },
       error => {
@@ -733,6 +929,7 @@ export function setupOnlineLobby(callbacks = {}) {
             
             return {
               createdAt: Date.now(),
+              creatorSide,
               status: 'waiting',
               round: 0,
               variant: selection.variant,
@@ -833,7 +1030,19 @@ export function setupOnlineLobby(callbacks = {}) {
           'reconnect-declined'
         ].includes(data.status)
       );
-      const freshJoin = data.status === 'waiting' && Boolean(data.players?.white) !== Boolean(data.players?.black);
+      if (isWaitingRoomExpired(data)) {
+        throw lobbyEntryError(
+          'expired',
+          'O prazo de retorno do criador expirou. Crie uma nova sala.'
+        );
+      }
+      
+      const waitingSide = findWaitingSide(data, uid, id);
+      
+      const freshJoin = data.status === 'waiting' && (
+        Boolean(waitingSide) ||
+        Boolean(data.players?.white) !== Boolean(data.players?.black)
+      );
       if (!returningSide && !freshJoin) {
         throw lobbyEntryError('unavailable', entryUnavailableText(data));
       }
@@ -851,8 +1060,44 @@ export function setupOnlineLobby(callbacks = {}) {
       const result = await svc.db.runTransaction(path, existing => {
         if (existing === null) existing = data;
         if (!existing) return;
+        if (isWaitingRoomExpired(existing)) return;
         
         const players = { ...(existing.players || {}) };
+        
+        // Recupera a vaga original antes do início da partida
+        if (existing.status === 'waiting') {
+          const reservedSide = findWaitingSide(existing, uid, id);
+          
+          if (reservedSide) {
+            const previous = players[reservedSide];
+            
+            const presence = {
+              ...existing.presence
+            };
+            
+            const disconnectedAt = {
+              ...existing.disconnectedAt
+            };
+            
+            if (previous.sessionId !== sessionId) {
+              delete presence[previous.sessionId];
+              delete disconnectedAt[previous.sessionId];
+            }
+            
+            players[reservedSide] = {
+              ...previous,
+              sessionId,
+              connected: true
+            };
+            
+            return {
+              ...existing,
+              players,
+              presence,
+              disconnectedAt
+            };
+          }
+        }
         
         const returning = ['white', 'black'].find(side =>
           isOwnPlayer(players[side], uid) &&
@@ -920,12 +1165,13 @@ export function setupOnlineLobby(callbacks = {}) {
         return {
           ...existing,
           players,
-          status: 'ready'
+          status: 'waiting'
         };
       }, { applyLocally: false });
       
       if (!result.committed) {
         const latest = (await svc.db.get(path)).val();
+        
         throw lobbyEntryError('unavailable', entryUnavailableText(latest));
       }
       
@@ -948,7 +1194,7 @@ export function setupOnlineLobby(callbacks = {}) {
       lastReconnectKey = null;
       terminalNotice = null;
       input.value = id;
-      
+      saveWaitingSession(id);
       watch(svc, id);
       startPresence(svc, id);
       
@@ -986,7 +1232,28 @@ export function setupOnlineLobby(callbacks = {}) {
         const side = ['white', 'black'].find(color => isOwnPlayer(players[color], uid));
         if (!side) return;
         
-        if (data.status === 'waiting') return null;
+        if (data.status === 'waiting') {
+          if (side === data.creatorSide) return null;
+          
+          return {
+            ...data,
+            players: {
+              ...players,
+              [side]: {
+                ...players[side],
+                connected: false
+              }
+            },
+            presence: {
+              ...data.presence,
+              [sessionId]: false
+            },
+            disconnectedAt: {
+              ...data.disconnectedAt,
+              [sessionId]: svc.db.serverTimestamp()
+            }
+          };
+        }
         
         const rejoinable = isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
         players[side] = { ...players[side], connected: false };
@@ -1007,6 +1274,7 @@ export function setupOnlineLobby(callbacks = {}) {
         };
       }, { applyLocally: false });
       
+      clearWaitingSession(id);
       await stopPresence();
       clearReconnectTimer();
       stopWatching();
