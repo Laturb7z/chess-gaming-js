@@ -31,6 +31,7 @@ export function createChessClock({
   let clockInterval = null;
   let lastClockUpdate = null;
   let timeoutTriggered = false;
+  let authoritativeSource = null;
 
   // Formata o tempo para exibição no relógio
   function formatTime(milliseconds) {
@@ -114,10 +115,11 @@ export function createChessClock({
 
     lastClockUpdate = now;
 
-    remainingTime[activePlayer] = Math.max(
-      0,
-      remainingTime[activePlayer] - elapsed
-    );
+    if (authoritativeSource) {
+      remainingTime = authoritativeSource();
+    } else {
+      remainingTime[activePlayer] = Math.max(0, remainingTime[activePlayer] - elapsed);
+    }
 
     if (
       remainingTime[activePlayer] <= 0 &&
@@ -156,7 +158,7 @@ export function createChessClock({
   }
 
   // Alterna o relógio ativo para o próximo jogador
-  function switchClock(player) {
+  function switchClock(player, runNext = true) {
     syncClock();
 
     if (timeoutTriggered) return;
@@ -169,8 +171,10 @@ export function createChessClock({
     }
 
     activePlayer = player;
+    authoritativeSource = null;
+    if (!runNext) clearTimer();
 
-    if (!clockRunning) {
+    if (runNext && !clockRunning) {
       startClock();
     }
 
@@ -188,6 +192,7 @@ export function createChessClock({
   // Reinicia os relógios para o tempo inicial da partida
   function resetClocks() {
     clearTimer();
+    authoritativeSource = null;
 
     remainingTime = {
       white: configuredTime,
@@ -215,6 +220,7 @@ export function createChessClock({
   // Restaura o estado dos relógios a partir das informações salvas
   function restoreClockState(state, canRun = true) {
     clearTimer();
+    authoritativeSource = null;
     incrementTime = state.incrementTime ?? 0;
 
     remainingTime = { ...state.remainingTime };
@@ -232,6 +238,12 @@ export function createChessClock({
     ) {
       startClock();
     }
+  }
+
+  // A contagem online usa sempre a âncora confirmada, não a soma de ticks locais.
+  function restoreAuthoritativeClock(state, source) {
+    restoreClockState(state);
+    authoritativeSource = source;
   }
 
   // Verifica se o relógio está em funcionamento
@@ -254,6 +266,7 @@ export function createChessClock({
     syncClock,
     getClockState,
     restoreClockState,
+    restoreAuthoritativeClock,
     isClockRunning,
     isTimeExpired,
     updateClockDisplay: updateDisplay,

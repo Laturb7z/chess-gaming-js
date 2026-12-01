@@ -1,6 +1,5 @@
 // Code Made By Laturb7z | Vitor Almeida
 
-// Retorna a cor oposta à do jogador informado
 export function oppositeColor(color) {
   return color === 'white' ? 'black' : 'white';
 }

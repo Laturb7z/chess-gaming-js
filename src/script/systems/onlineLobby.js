@@ -1,10 +1,14 @@
 // Code Made By Laturb7z | Vitor Almeida
 
+import { runPublicationTransaction } from './onlinePublication.js';
 import { firebaseConfig } from './firebaseConfig.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
 let servicesPromise = null;
+let serverTimeOffset = 0;
+const PUBLICATION_TIME_MARGIN = 1500;
+export const serverNow = () => Date.now() + serverTimeOffset;
 
 const sessionId = crypto.randomUUID();
 const WAITING_ROOM_TIMEOUT = 5 * 60 * 1000;
@@ -35,7 +39,7 @@ async function services() {
       app.initializeApp(firebaseConfig);
     
     const authentication = auth.initializeAuth(firebaseApp, {
-      persistence: auth.browserLocalPersistence
+      persistence: auth.browserSessionPersistence
     });
     
     await authentication.authStateReady();
@@ -44,11 +48,26 @@ async function services() {
       await auth.signInAnonymously(authentication);
     }
     
+    const database = db.getDatabase(firebaseApp);
+    const offsetRef = db.ref(database, '.info/serverTimeOffset');
+    
+    // Aguarda a sincronização inicial e mantém o relógio atualizado
+    await new Promise((resolve, reject) => {
+      db.onValue(
+        offsetRef,
+        snapshot => {
+          serverTimeOffset = Number(snapshot.val()) || 0;
+          resolve();
+        },
+        reject
+      );
+    });
+    
     return {
       auth,
       db,
       authentication,
-      database: db.getDatabase(firebaseApp)
+      database
     };
   })().catch(error => {
     servicesPromise = null;
@@ -397,10 +416,14 @@ export function setupOnlineLobby(callbacks = {}) {
           };
         }
         
+        // Prioridade: se o lado da vez já esgotou seu tempo antes desta desconexão,
+        // o resultado é timeout (a confirmar pelo servidor), nunca abandono/aborto.
+        const outcome = computeExpiredTimeoutOutcome(data) || departureResult(data, disconnectedSide);
+        
         return {
           ...data,
           players,
-          outcome: departureResult(data, disconnectedSide),
+          outcome,
           status: 'interrupted',
           reconnect: null,
           rejoinable: false,
@@ -423,6 +446,7 @@ export function setupOnlineLobby(callbacks = {}) {
   let busy = false;
   let ownSide = null;
   let lastMatchPly = -1;
+  let lastClockAnchor = null;
   let readyNotified = false;
   let observedRound = null;
   let activeServices = null;
@@ -561,8 +585,21 @@ export function setupOnlineLobby(callbacks = {}) {
           round: (current.round || 0) + 1
         };
       }
+      if (type === 'start-clock') {
+        if (ownSide !== 'white' || finished || current.round !== initial.round || current.match?.ply !== 0 || current.match.turnStartedAt !== 0) return;
+        return { ...current, match: { ...current.match, turnStartedAt: svc.db.serverTimestamp() } };
+      }
       if (type === 'resign') {
         return { ...current, outcome: { type: 'resign', loser: ownSide }, drawOffer: null };
+      }
+      if (type === 'timeout') {
+        // Qualquer um dos dois lados pode reivindicar o timeout (inclusive o próprio jogador cujo
+        // relógio zerou, ou o adversário que percebeu a expiração). O cálculo aqui é só uma estimativa
+        // local; a regra do Firebase é quem decide se a expiração realmente ocorreu, usando o `now`
+        // do servidor com tolerância, e rejeita a escrita caso contrário.
+        const outcome = computeExpiredTimeoutOutcome(current);
+        if (!outcome) return;
+        return { ...current, outcome, drawOffer: null, rematchOffer: null };
       }
       if (type === 'offer') {
         if (offer) return;
@@ -589,76 +626,121 @@ export function setupOnlineLobby(callbacks = {}) {
     return result.committed;
   }
   
-  async function publishState(state) {
-    if (!room || !ownSide || !activeServices) return false;
+  async function publishState(state, publishingRound, isCurrent) {
+    if (!room || !ownSide || !activeServices || !Number.isInteger(publishingRound) || !isCurrent()) return 'obsolete';
     const svc = activeServices;
     const code = room;
     const side = ownSide;
     const uid = svc.authentication.currentUser.uid;
     const path = svc.db.ref(svc.database, `rooms/${code}`);
+    const currentOperation = () => isCurrent() && room === code && ownSide === side && activeServices === svc;
     const initial = (await svc.db.get(path)).val();
+    if (!currentOperation()) return 'obsolete';
     
-    if (!initial || initial.outcome || initial.status !== 'ready' ||
-      !isOwnPlayer(initial.players?.[side], uid)) return false;
+    if ((initial?.round || 0) !== publishingRound || !initial || initial.outcome || initial.status !== 'ready' ||
+      !isOwnPlayer(initial.players?.[side], uid)) return 'rejected';
     
-    const publishingRound = initial.round || 0;
     const nextPly = state.moveHistory?.length ?? 0;
     
-    const result = await svc.db.runTransaction(path, current => {
-      // Revalida a sala na mesma transação que publica o lance
-      if (current === null) current = initial;
-      
-      if (room !== code || ownSide !== side || current.status !== 'ready' ||
-        current.outcome || (current.round || 0) !== publishingRound ||
-        !isOwnPlayer(current.players?.[side], uid)) return;
-      
-      const previous = current.match;
-      
-      if (previous && (
-          previous.state?.gameOver ||
-          previous.round !== publishingRound ||
-          nextPly !== previous.ply + 1 ||
-          previous.turn !== side
-        )) return;
-      
-      if (!previous && (side !== 'white' || nextPly > 1)) return;
-      
-      if (state.currentPlayer !== (nextPly % 2 === 0 ? 'white' : 'black')) return;
-      
-      const timeline = Array.isArray(previous?.timeline) ?
-        previous.timeline.slice() : [];
-      
-      if (previous?.state && !timeline.some(item => item.ply === previous.ply)) {
-        timeline.push({
-          ply: previous.ply,
-          state: previous.state
-        });
-      }
-      
-      timeline.push({
-        ply: nextPly,
-        state
-      });
-      
-      return {
-        ...current,
-        match: {
-          round: publishingRound,
-          ply: nextPly,
-          turn: state.currentPlayer,
-          state,
-          timeline,
-          updatedAt: Math.max(Date.now(), previous?.updatedAt || 0)
+    let firstAttempt = true;
+    const result = await runPublicationTransaction(
+      update => svc.db.runTransaction(path, current => {
+        const base = firstAttempt && current === null ? initial : current;
+        firstAttempt = false;
+        return update(base);
+      }, { applyLocally: false }), current => {
+        
+        if (room !== code || ownSide !== side || current.status !== 'ready' ||
+          current.outcome || (current.round || 0) !== publishingRound ||
+          !isOwnPlayer(current.players?.[side], uid)) return;
+        
+        const previous = current.match;
+        
+        if (previous && (
+            previous.state?.gameOver ||
+            previous.round !== publishingRound ||
+            nextPly !== previous.ply + 1 ||
+            previous.turn !== side
+          )) return;
+        
+        if (!previous && (side !== 'white' || nextPly !== 0)) return;
+        if (previous && !(previous.turnStartedAt > 0)) return;
+        
+        if (state.currentPlayer !== (nextPly % 2 === 0 ? 'white' : 'black')) return;
+        
+        const timeline = Array.isArray(previous?.timeline) ?
+          previous.timeline.slice() : [];
+        
+        if (previous?.state && !timeline.some(item => item.ply === previous.ply)) {
+          timeline.push({
+            ply: previous.ply,
+            state: previous.state
+          });
         }
+        
+        timeline.push({
+          ply: nextPly,
+          state
+        });
+        
+        // Âncora temporal e orçamentos do novo modelo de timeout (Etapa 2). Nunca grava um prazo
+        // futuro: apenas o instante (resolvido pelo servidor) em que o novo lance passou a valer e o
+        // orçamento já confirmado de cada lado. O lado que acabou de mover tem seu orçamento recalculado
+        // a partir do tempo decorrido desde a âncora anterior (estimativa local, apenas de referência —
+        // a regra do Firebase admite apenas desconto adicional de até 3000 ms contra o `now` real do servidor); o
+        // lado que não moveu permanece com o orçamento inalterado.
+        const incrementTime = current.timeControl?.incrementTime || 0;
+        const initialBudget = current.timeControl?.initialTime;
+        const mover = previous ? previous.turn : null;
+        let budgetWhite, budgetBlack;
+        if (!previous) {
+          budgetWhite = initialBudget;
+          budgetBlack = initialBudget;
+        } else {
+          const elapsed = Math.max(0, serverNow() + PUBLICATION_TIME_MARGIN - Number(previous.turnStartedAt));
+          const moverPreviousBudget = mover === 'white' ? previous.budgetWhite : previous.budgetBlack;
+          const moverBudget = Math.max(0, (Number(moverPreviousBudget) || 0) - elapsed + incrementTime);
+          budgetWhite = mover === 'white' ? moverBudget : previous.budgetWhite;
+          budgetBlack = mover === 'black' ? moverBudget : previous.budgetBlack;
+        }
+        
+        return {
+          ...current,
+          match: {
+            round: publishingRound,
+            ply: nextPly,
+            turn: state.currentPlayer,
+            state,
+            timeline,
+            updatedAt: Math.max(Date.now(), previous?.updatedAt || 0),
+            turnStartedAt: previous ? svc.db.serverTimestamp() : 0,
+            budgetWhite,
+            budgetBlack
+          }
+        };
+      }, currentOperation);
+    
+    
+    return result;
+  }
+  
+  // Leitura pontual (sem nenhuma escrita) do estado atual da sala. Usada apenas para reconciliar,
+  // no próprio cliente, uma publicação cujo resultado ficou incerto (ex.: falha de comunicação).
+  async function peekRoomMatch() {
+    if (!room || !ownSide || !activeServices) return null;
+    try {
+      const path = activeServices.db.ref(activeServices.database, `rooms/${room}`);
+      const data = (await activeServices.db.get(path)).val();
+      if (!data) return null;
+      return {
+        round: data.round || 0,
+        outcome: data.outcome || null,
+        match: data.match || null
       };
-    }, { applyLocally: false });
-    
-    if (result.committed && room === code && ownSide === side &&
-      observedRound === publishingRound) {
-      lastMatchPly = Math.max(lastMatchPly, nextPly);
+    } catch (error) {
+      console.error('[PvP] Falha ao reconsultar a sala:', error);
+      return null;
     }
-    
-    return result.committed;
   }
   
   // Atualiza a mensagem exibida no lobby
@@ -756,6 +838,11 @@ export function setupOnlineLobby(callbacks = {}) {
         }
         
         if (ownSide && data.status === 'interrupted') {
+          if (data.outcome?.type === 'timeout' && readyNotified) {
+            onOutcome(data.outcome, data.departureKind);
+            message('Partida encerrada por tempo.');
+            return;
+          }
           if (data.departureKind === 'left' && data.interruptedBy !== ownSide) {
             if (!voluntaryExitNotified) {
               voluntaryExitNotified = true;
@@ -825,12 +912,17 @@ export function setupOnlineLobby(callbacks = {}) {
             side: ownSide,
             playerNames: { white: cleanName(players.white?.name) || 'Brancas', black: cleanName(players.black?.name) || 'Pretas' },
             publishState,
+            peekRoomMatch,
             onlineAction: action,
             timeControl: data.timeControl || { initialTime: 600000, incrementTime: 0 },
             variant: data.variant === 'chess960' ? 'chess960' : 'classic',
             chess960Position: Number.isInteger(data.chess960Position) &&
               data.chess960Position >= 0 && data.chess960Position <= 959 ?
-              data.chess960Position : 518
+              data.chess960Position : 518,
+            // Rodada real da sala no momento em que ficamos prontos (ex.: reconexão no meio de uma
+            // rodada já avançada) — antes, o lado chamador presumia sempre 0 aqui.
+            round: data.round || 0,
+            hasMatch: Boolean(data.match?.state)
           });
         }
         if (ownSide && readyNotified) {
@@ -846,9 +938,17 @@ export function setupOnlineLobby(callbacks = {}) {
         }
         const match = data.match;
         if (ownSide && readyNotified && match?.state &&
-          (match.round ?? 0) === (data.round || 0) && match.ply > lastMatchPly) {
+          (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
           lastMatchPly = match.ply;
-          onState(match.state, match.ply, match.timeline || []);
+          lastClockAnchor = match.turnStartedAt;
+          onState(match.state, match.ply, match.timeline || [], {
+            round: match.round,
+            ply: match.ply,
+            turn: match.turn,
+            turnStartedAt: match.turnStartedAt,
+            budgetWhite: match.budgetWhite,
+            budgetBlack: match.budgetBlack
+          });
         }
         
         if (ownSide && readyNotified && data.outcome) onOutcome(data.outcome, data.departureKind);
@@ -984,6 +1084,9 @@ export function setupOnlineLobby(callbacks = {}) {
   // Define a mensagem exibida quando uma sala não permite a entrada
   function entryUnavailableText(data) {
     if (!data) return 'Sala não encontrada. Confira o código informado.';
+    if (data.terminal === true && data.outcome?.type === 'timeout') {
+      return 'Partida encerrada por tempo. Esta sala não aceita reconexão.';
+    }
     if (data.status === 'waiting' && data.players?.white && data.players?.black) {
       return 'Esta sala já possui dois jogadores. Confira o código ou peça uma nova sala.';
     }
@@ -1018,7 +1121,11 @@ export function setupOnlineLobby(callbacks = {}) {
         throw lobbyEntryError('not-found', 'Sala não encontrada. Confira o código informado.');
       }
       
-      const data = initial.val();
+      // Resolve sob demanda um timeout já expirado que ninguém publicou ainda (ex.: os dois
+      // jogadores estavam desconectados no instante da expiração). Só é aceito pelo Firebase se a
+      // expiração for realmente confirmada pelo relógio do servidor.
+      const resolved = await resolveExpiredTimeout(svc, path, initial.val());
+      const data = resolved || initial.val();
       
       const returningSide = ['white', 'black'].find(side =>
         isOwnPlayer(data.players?.[side], uid) &&
@@ -1151,7 +1258,7 @@ export function setupOnlineLobby(callbacks = {}) {
         
         if (
           existing.status !== 'waiting' ||
-          Boolean(players.white) === Boolean(players.black) || ['white', 'black'].some(side => isOwnPlayer(players[side], uid))
+          Boolean(players.white) === Boolean(players.black) || ['white', 'black'].some(side => players[side]?.uid === uid)
         ) {
           return;
         }
@@ -1255,12 +1362,18 @@ export function setupOnlineLobby(callbacks = {}) {
           };
         }
         
-        const rejoinable = isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
+        // Prioridade: se o tempo do lado da vez já se esgotou antes desta saída voluntária, o
+        // resultado é timeout — nunca abandono/aborto contra quem está saindo.
+        const deferred = buildDeferredTimeout(data, uid);
+        if (deferred?.terminal === true && deferred.status === 'interrupted') return deferred;
+        const expiredTimeout = !data.outcome ? computeExpiredTimeoutOutcome(data) : null;
+        const rejoinable = expiredTimeout ? true :
+          isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
         players[side] = { ...players[side], connected: false };
         return {
           ...data,
           players,
-          outcome: rejoinable ? (data.outcome || null) : departureResult(data, side),
+          outcome: expiredTimeout || (rejoinable ? (data.outcome || null) : departureResult(data, side)),
           rejoinable,
           terminal: !rejoinable,
           status: ['reconnect-declined', 'reconnect-failed'].includes(data.status) ?
@@ -1307,7 +1420,7 @@ export function setupOnlineLobby(callbacks = {}) {
 // Identifica partidas online encerradas normalmente
 export function isNormalFinish(data) {
   return data.outcome?.type === 'draw' || data.outcome?.type === 'resign' ||
-    data.match?.state?.gameOver === true;
+    data.outcome?.type === 'timeout' || data.match?.state?.gameOver === true;
 }
 
 // Define o resultado de uma saída conforme a existência de lances na partida
@@ -1315,6 +1428,69 @@ export function departureResult(data, side) {
   if (data.outcome || data.match?.state?.gameOver) return data.outcome || null;
   const ply = Number(data.match?.ply || 0);
   return ply > 0 ? { type: 'abandon', loser: side } : { type: 'abort', loser: side };
+}
+
+// Verifica, usando só dados já confirmados na sala (turnStartedAt e orçamento ancorados no servidor),
+// se o lado da vez já esgotou seu tempo. Nunca usa um valor futuro: compara o orçamento já salvo contra
+// o tempo decorrido desde a última âncora. O resultado é só uma estimativa local (Date.now() do
+// dispositivo que chama, ajustado pelo offset do servidor); a aceitação real de qualquer escrita de outcome:'timeout' é sempre reconferida
+// pelas regras do Firebase usando o `now` do próprio servidor — esta função nunca grava nada sozinha.
+export function computeExpiredTimeoutOutcome(data) {
+  const match = data?.match;
+  if (!match || match.state?.gameOver) return null;
+  const loser = match.turn;
+  const budget = loser === 'white' ? match.budgetWhite : match.budgetBlack;
+  if (!Number.isFinite(budget) || !Number.isFinite(match.turnStartedAt) || match.turnStartedAt <= 0) return null;
+  if (budget - (serverNow() - match.turnStartedAt) > 0) return null;
+  return { type: 'timeout', loser };
+}
+
+// Encerra a sala somente quando ambas as presenças já foram baixadas pelo Firebase.
+// Não altera identidade, presença, rodada ou posição confirmada.
+export function buildDeferredTimeout(current, uid) {
+  if (!current || current.status !== 'ready' || current.outcome) return;
+  const sides = ['white', 'black'];
+  if (!sides.some(side => current.players?.[side]?.uid === uid)) return;
+  const outcome = computeExpiredTimeoutOutcome(current);
+  if (!outcome) return;
+  const bothAbsent = sides.every(side => {
+    const player = current.players?.[side];
+    return player && current.presence?.[player.sessionId] === false;
+  });
+  if (!bothAbsent) return { ...current, outcome, drawOffer: null, rematchOffer: null };
+  return {
+    ...current,
+    outcome,
+    status: 'interrupted',
+    terminal: true,
+    rejoinable: false,
+    reconnect: null,
+    drawOffer: null,
+    rematchOffer: null,
+    interruptedBy: null,
+    departureKind: null,
+    interruptedAt: null
+  };
+}
+
+// Resolve, por conta própria, um timeout que ninguém publicou (ex.: os dois jogadores ficaram
+// desconectados no momento da expiração). Chamada ao entrar/reentrar numa sala. A escrita só é aceita
+// pelo Firebase se o cálculo acima realmente corresponder a uma expiração confirmada pelo relógio do
+// servidor — nunca é uma suposição aceita de graça.
+async function resolveExpiredTimeout(svc, path, initial) {
+  let firstAttempt = true;
+  try {
+    const result = await svc.db.runTransaction(path, current => {
+      // O cache pode estar vazio na primeira chamada; retries usam o estado atual.
+      if (firstAttempt && current === null) current = initial;
+      firstAttempt = false;
+      return buildDeferredTimeout(current, svc.authentication.currentUser.uid);
+    }, { applyLocally: false });
+    return result.committed ? result.snapshot.val() : null;
+  } catch (error) {
+    console.warn('[PvP] Resolução de timeout pendente:', error);
+    return null;
+  }
 }
 
 // Lê e valida a variante selecionada para uma partida online

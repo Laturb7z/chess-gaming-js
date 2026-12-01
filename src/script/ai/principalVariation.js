@@ -16,12 +16,10 @@ const PROMOTION_TYPES = {
   n: 'Knight'
 };
 
-// Recupera o tipo básico da peça
 export function getPieceKind(piece) {
   return String(piece.type).split('-')[0];
 }
 
-// Recupera o valor material da peça
 export function getPieceValue(piece) {
   return PIECE_VALUES[getPieceKind(piece)] ?? 0;
 }

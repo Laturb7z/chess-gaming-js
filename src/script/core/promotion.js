@@ -59,14 +59,7 @@ export function createPromotion({
     return createPiece(pieceType, color, row, col, true);
   }
 
-  // Exibe o painel de promoção
   function showPromotionPanel(piece, row, col) {
-    console.log(
-      'Painel de promoção chamado:',
-      piece.dataset.type,
-      row,
-      col
-    );
 
     const color = piece.classList.contains('white') ?
       'white' :
@@ -95,9 +88,7 @@ export function createPromotion({
     promotionOverlay.hidden = false;
   }
 
-  // Processa a peça escolhida para a promoção do peão
   function Promotion(chosenPiece) {
-    console.log('PEÇA ESCOLHIDA:', chosenPiece);
 
     if (!promotionPending || !pendingPromotion) return;
 
@@ -163,9 +154,6 @@ export function createPromotion({
       ) {
         playCheckSound();
 
-        console.log(
-          `${opponentColor} king is in check after promotion!`
-        );
       } else {
         playPromotionSound();
       }
@@ -232,11 +220,7 @@ export function createPromotion({
 
     evaluateGameState(opponentColor);
 
-    console.log(`Turno atual: ${opponentColor}`);
-
-    if (checkFivefoldRepetition()) return;
-
-    updateDrawButton();
+    if (!checkFivefoldRepetition()) updateDrawButton();
     onPromotionComplete();
   }
 

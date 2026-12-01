@@ -568,9 +568,6 @@ export function performShortCastle(
     }
   });
   
-  console.log(
-    `Roque curto executado por: ${color}`
-  );
   
   return true;
 }
@@ -742,9 +739,6 @@ export function performLongCastle(
     }
   });
   
-  console.log(
-    `Roque longo executado por: ${color}`
-  );
   
   return true;
 }

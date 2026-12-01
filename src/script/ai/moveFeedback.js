@@ -25,15 +25,15 @@ export function scoreToWinChance(score) {
   if (!score || !Number.isFinite(score.value)) {
     return null;
   }
-  
+
   if (score.type === 'mate') {
     if (score.value === 0) return null;
-    
+
     return score.value > 0 ? 1 : 0;
   }
-  
+
   if (score.type !== 'cp') return null;
-  
+
   return 1 / (1 + Math.exp(-score.value / 170));
 }
 
@@ -43,12 +43,12 @@ export function classifyMove({ bestBefore, playedAfter, color, isBestMove = fals
   const before = scoreToWinChance(bestBefore);
   const after = scoreToWinChance(playedAfter);
   if (before === null || after === null) return null;
-  
+
   const perspective = color === 'white' ? 1 : -1;
   const beforeForPlayer = perspective === 1 ? before : 1 - before;
   const afterForPlayer = perspective === 1 ? after : 1 - after;
   const loss = Math.max(0, beforeForPlayer - afterForPlayer);
-  
+
   let category;
   if (isBestMove) category = 'best';
   else if (loss <= 0.015) category = 'great';
@@ -56,7 +56,7 @@ export function classifyMove({ bestBefore, playedAfter, color, isBestMove = fals
   else if (loss <= 0.105) category = 'inaccuracy';
   else if (loss <= 0.22) category = 'mistake';
   else category = 'blunder';
-  
+
   return {
     category,
     ...LABELS[category],
@@ -71,11 +71,11 @@ export function classifyMove({ bestBefore, playedAfter, color, isBestMove = fals
 export function classifyBrilliantSacrifice({ feedback, before, after, reply, beforeScore, replyScore, color } = {}) {
   if (!feedback || !['best', 'great', 'excellent'].includes(feedback.category) ||
     feedback.winChanceLoss > 1.5 || !before?.pieces || !after?.pieces || !reply?.pieces) return feedback;
-  
+
   const previous = before.pieces.filter(piece =>
     piece.color === color
   );
-  
+
   const destinations = after.pieces.filter(piece =>
     piece.color === color &&
     !previous.some(old =>
@@ -84,52 +84,52 @@ export function classifyBrilliantSacrifice({ feedback, before, after, reply, bef
       getPieceKind(old) === getPieceKind(piece)
     )
   );
-  
+
   if (destinations.length !== 1) return feedback;
-  
+
   const sacrificed = destinations[0];
-  
+
   if (getPieceValue(sacrificed) < 3) return feedback;
-  
+
   // A peça sacrificada precisa ser capturada na resposta adversária
   if (reply.pieces.some(piece =>
       piece.color === color &&
       piece.row === sacrificed.row &&
       piece.col === sacrificed.col
     )) return feedback;
-  
+
   if (!reply.pieces.some(piece =>
       piece.color !== color &&
       piece.row === sacrificed.row &&
       piece.col === sacrificed.col
     )) return feedback;
-  
+
   const balanceBefore = getMaterialBalance(before.pieces, color);
   const balanceAfterReply = getMaterialBalance(reply.pieces, color);
   const materialLoss = balanceBefore - balanceAfterReply;
-  
+
   if (materialLoss < 2) return feedback;
-  
-  
+
+
   // Não considera brilhante um sacrifício realizado quando o jogador já tinha vantagem praticamente decisiva
   const previousChance = scoreToWinChance(beforeScore);
-  
+
   if (previousChance === null) return feedback;
-  
+
   const previousForPlayer = color === 'white' ?
     previousChance :
     1 - previousChance;
-  
+
   if (previousForPlayer >= 0.95) return feedback;
-  
-  
+
+
   // O sacrifício precisa preservar uma avaliação favorável
   const chance = scoreToWinChance(replyScore);
   if (chance === null) return feedback;
-  
+
   const forPlayer = color === 'white' ? chance : 1 - chance;
   if (forPlayer < 0.55) return feedback;
-  
+
   return {
     ...feedback,
     category: 'brilliant',
@@ -147,42 +147,42 @@ function isRoutinePawnEscape(before, move, color, notation) {
   if (!Array.isArray(before?.pieces) || !notation ||
     /[x+#=]/.test(notation) ||
     !/^[a-h][1-8][a-h][1-8]$/.test(move)) return false;
-  
+
   const from = {
     row: 8 - Number(move[1]),
     col: move.charCodeAt(0) - 97
   };
-  
+
   const to = {
     row: 8 - Number(move[3]),
     col: move.charCodeAt(2) - 97
   };
-  
+
   const piece = before.pieces.find(p =>
     p.row === from.row &&
     p.col === from.col &&
     p.color === color
   );
-  
+
   if (!piece || !['Bishop', 'Knight', 'Rook', 'Queen']
     .includes(getPieceKind(piece))) return false;
-  
+
   if (before.pieces.some(p =>
       p.row === to.row && p.col === to.col)) return false;
-  
+
   const retreat = color === 'white' ?
     to.row > from.row :
     to.row < from.row;
-  
+
   if (!retreat) return false;
-  
+
   const attackedByPawn = square => before.pieces.some(p =>
     p.color !== color &&
     getPieceKind(p) === 'Pawn' &&
     p.row + (p.color === 'white' ? -1 : 1) === square.row &&
     Math.abs(p.col - square.col) === 1
   );
-  
+
   return attackedByPawn(from) && !attackedByPawn(to);
 }
 
@@ -209,7 +209,7 @@ export function classifyExcellentMove({ feedback, best, alternative, playedMove,
     best.score.value * sign >= 0 &&
     cpGap >= 200 &&
     gap >= 0.20;
-  
+
   const criticalDefense = !/x/.test(notation ?? '') &&
     best.score.type === 'cp' &&
     alternative.score.type === 'cp' &&
@@ -218,37 +218,37 @@ export function classifyExcellentMove({ feedback, best, alternative, playedMove,
     cpGap >= 200 &&
     gap >= 0.20 &&
     !isRoutinePawnEscape(before, playedMove, color, notation);
-  
+
   if (criticalCapture || tacticalCapture || criticalDefense) {
     return { ...feedback, category: 'excellent', ...LABELS.excellent };
   }
-  
+
   if (chance >= 0.95 || gap < 0.30) return feedback;
-  
+
   const previousSAN = String(
     before?.moveHistory?.at(-1)?.san ??
     before?.moveHistory?.at(-1)?.notation ??
     ''
   );
-  
+
   const previousCapture = /x([a-h][1-8])/.exec(previousSAN)?.[1];
-  
+
   if (previousCapture === playedMove.slice(2, 4) &&
     /x/.test(notation ?? '')) return feedback;
-  
+
   const strongPosition =
     best.score.type === 'cp' &&
     best.score.value * sign >= 150;
-  
+
   const difficultDefense =
     best.score.type === 'cp' &&
     alternative.score.type === 'cp' &&
     alternative.score.value * sign <= -300 &&
     !/x/.test(notation ?? '') &&
     !isRoutinePawnEscape(before, playedMove, color, notation);
-  
+
   if (!strongPosition && !difficultDefense) return feedback;
-  
+
   if (best.score.type === 'cp' &&
     Math.abs(best.score.value) <= 100 &&
     isRoutinePawnEscape(before, playedMove, color, notation)) {
@@ -260,28 +260,28 @@ export function classifyExcellentMove({ feedback, best, alternative, playedMove,
 // Reconhece oportunidades decisivas desperdiçadas pelo jogador
 export function classifyMissedChance({ feedback, bestBefore, playedAfter, color } = {}) {
   if (!['mistake', 'blunder'].includes(feedback?.category)) return feedback;
-  
+
   const before = scoreToWinChance(bestBefore);
   const after = scoreToWinChance(playedAfter);
-  
+
   if (before === null || after === null ||
     !['white', 'black'].includes(color)) return feedback;
-  
+
   const best = color === 'white' ? before : 1 - before;
   const played = color === 'white' ? after : 1 - after;
   const loss = best - played;
-  
+
   if (loss < 0.35) return feedback;
-  
+
   const missedWin = best >= 0.85 && played <= 0.55;
-  
+
   const missedDraw = best >= 0.45 && best <= 0.55 &&
     played <= 0.10;
-  
+
   if (!missedWin && !missedDraw) return feedback;
-  
+
   if (feedback.category === 'blunder' && played <= 0.10 && bestBefore?.type === 'cp' && playedAfter?.type === 'cp' && Math.abs(bestBefore.value - playedAfter.value) >= 400) return feedback;
-  
+
   return {
     ...feedback,
     category: 'missed',

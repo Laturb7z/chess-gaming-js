@@ -27,7 +27,6 @@ export function createChessAI({
       throw new Error("Worker não iniciado.");
     }
     
-    console.log("[UCI ENVIADO]", command);
     worker.postMessage(command);
   }
   
@@ -107,12 +106,10 @@ export function createChessAI({
         send(`setoption name Hash value ${hashSize}`);
         send(`setoption name UCI_Chess960 value ${chess960Enabled}`);
         
-        console.log("[STOCKFISH PRONTO]");
         resolve();
       }
       
       try {
-        console.log("[STOCKFISH URL]", workerUrl);
         
         worker = new Worker(workerUrl);
         const activeWorker = worker;
@@ -142,7 +139,6 @@ export function createChessAI({
             const line = raw.trim();
             if (!line) continue;
             
-            console.log("[STOCKFISH]", line);
             
             if (line === "uciok") {
               uciReceived = true;
@@ -213,7 +209,6 @@ export function createChessAI({
     }
   }
   
-  // Define o nível de habilidade do Stockfish
   function setSkillLevel(level) {
     if (!Number.isInteger(level) || level < 0 || level > 20) {
       throw new Error('Skill Level deve estar entre 0 e 20.');
@@ -224,9 +219,7 @@ export function createChessAI({
     }
   }
   
-  // Configura a Engine para o Chess960
   function setChess960(enabled) {
-    console.log('[Stockfish] Variante:', enabled ? 'Chess960' : 'Clássico');
     if (typeof enabled !== "boolean") throw new TypeError("Chess960 deve ser booleano.");
     if (pending) throw new Error("Não altere a variante durante a análise.");
     chess960Enabled = enabled;

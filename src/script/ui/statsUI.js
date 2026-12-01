@@ -113,7 +113,6 @@ export function setupStatsUI({ clearSavedGame }) {
     if (file && format === 'PGN') importGame(() => file.text());
   });
   
-  // Abre a confirmação de alteração das estatísticas
   function openStatsConfirm(title, message, action) {
     confirmTitle.textContent = title;
     confirmMessage.textContent = message;
@@ -121,7 +120,6 @@ export function setupStatsUI({ clearSavedGame }) {
     confirmOverlay.hidden = false;
   }
   
-  // Fecha a confirmação das estatísticas
   function closeStatsConfirm() {
     confirmOverlay.hidden = true;
     pendingDeleteAction = null;
@@ -235,7 +233,6 @@ export function setupStatsUI({ clearSavedGame }) {
     if (!panel.hidden) renderFinishedGames();
   });
   
-  // Exibe o menu de estatísticas
   function renderStats() {
     const imported = selectedMode === 'imported';
     document.querySelector('.stats-grid').hidden = imported;

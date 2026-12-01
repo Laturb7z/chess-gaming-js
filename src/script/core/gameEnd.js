@@ -146,9 +146,6 @@ export function createGameEnd({
     showResignationPanel(winner);
     updateDrawButton();
     
-    console.log(
-      `${currentPlayer} desistiu. ${winner} venceu a partida!`
-    );
   }
   
   // Avalia o estado do fim de partida para o jogador da cor informada
@@ -167,9 +164,6 @@ export function createGameEnd({
       
       playWinnerSound(winner);
       
-      console.log(
-        `XEQUE-MATE! ${winner === 'white' ? 'Brancas' : 'Pretas'} venceram!`
-      );
       
       showCheckmatePanel(winner);
       return;
@@ -180,7 +174,6 @@ export function createGameEnd({
       stopClock();
       playDrawSound();
       
-      console.log('EMPATE POR AFOGAMENTO!');
       
       showDrawPanel();
       return;
@@ -198,7 +191,6 @@ export function createGameEnd({
       
       updateDrawButton();
       
-      console.log('EMPATE: MATERIAL INSUFICIENTE!');
       return;
     }
     
@@ -217,9 +209,7 @@ export function createGameEnd({
       return;
     }
     
-    if (isCheck(color)) {
-      console.log(`${color} está em xeque!`);
-    }
+    isCheck(color);
   }
   
   return {

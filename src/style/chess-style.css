@@ -2138,13 +2138,15 @@ div:has(> #opponent-left-title) button:active {
   width: 100%;
 }
 
-.checkmate-panel:has(> #opponent-exited-title) #opponent-exited-return {
+.checkmate-panel:has(> #opponent-exited-title) #opponent-exited-return,
+#invalid-match-return {
   background: var(--gold);
   color: #24170c;
   border-color: var(--gold);
 }
 
-.checkmate-panel:has(> #opponent-exited-title) #opponent-exited-return:hover:not(:disabled) {
+.checkmate-panel:has(> #opponent-exited-title) #opponent-exited-return:hover:not(:disabled),
+#invalid-match-return:hover:not(:disabled) {
   background: var(--gold-hover);
 }
 

@@ -19,7 +19,6 @@ export function createDragAndDrop({
   
   const DRAG_THRESHOLD = 6;
   
-  // Obtém a posição da casa
   function getSquareAt(x, y) {
     const element = document.elementFromPoint(x, y);
     
@@ -31,7 +30,6 @@ export function createDragAndDrop({
       null;
   }
   
-  // Limpa o estado do arraste
   function clearDrag() {
     if (!drag) return;
     

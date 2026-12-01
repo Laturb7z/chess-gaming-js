@@ -23,7 +23,6 @@ export function createMoveHighlights({
   getChessVariant = () => 'classic'
 }) {
   
-  // Verifica se a casa é válida
   function isValidSquare(row, col) {
     return row >= 0 && row < 8 && col >= 0 && col < 8;
   }
@@ -76,7 +75,6 @@ export function createMoveHighlights({
     square.addEventListener('click', handleSquareClick);
   }
   
-  // Remove os destaques de captura
   function clearHighlightedSquaresCapture() {
     const highlightedSquares = document.querySelectorAll(
       '.highlighted-square-capture'

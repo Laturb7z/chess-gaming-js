@@ -137,39 +137,39 @@ export function playCastlingSound(onEnd = null) {
     volume: 1,
     preload: true
   });
-  
+
   castlingSoundPending = true;
-  
+
   if (castlingClockTimer !== null) {
     clearTimeout(castlingClockTimer);
     castlingClockTimer = null;
   }
-  
+
   sound.once('play', () => {
     castlingClockTimer = setTimeout(() => {
       castlingSoundPending = false;
       castlingClockTimer = null;
     }, 250);
   });
-  
+
   sound.once('end', () => {
     sound.unload();
-    
+
     if (typeof onEnd === 'function') {
       onEnd();
     }
   });
-  
+
   sound.once('loaderror', () => {
     castlingSoundPending = false;
     sound.unload();
   });
-  
+
   sound.once('playerror', () => {
     castlingSoundPending = false;
     sound.unload();
   });
-  
+
   sound.play();
 }
 
@@ -179,35 +179,35 @@ export function playTimeSound() {
     timeSound.play();
     return;
   }
-  
+
   const waitForCastling = () => {
     if (castlingSoundPending) {
       setTimeout(waitForCastling, 10);
       return;
     }
-    
+
     timeSound.play();
   };
-  
+
   waitForCastling();
 }
 
 // Identifica o efeito sonoro correspondente a um lance do histórico
 export function getReplaySoundType(move, { undo = false, isFinalCheckmate = false } = {}) {
   if (!move) return 'move';
-  
+
   const san = move.san || move.notation || '';
-  
+
   if (undo && (san.includes('#') || san.includes('+') || san.includes('='))) {
     return 'move';
   }
-  
+
   if (!undo && (san.includes('#') || isFinalCheckmate)) return 'checkmate';
   if (!undo && san.includes('+')) return 'check';
   if (!undo && san.includes('=')) return 'promotion';
   if (/^(O-O|0-0)/.test(san)) return 'castling';
   if (san.includes('x')) return 'capture';
-  
+
   return 'move';
 }
 
@@ -228,7 +228,7 @@ export function createReplaySoundPlayer({
     capture: playCaptureSound,
     move: playMoveSound
   };
-  
+
   return function playReplaySound(type) {
     sounds[type]();
   };

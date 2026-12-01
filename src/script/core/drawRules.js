@@ -153,9 +153,6 @@ export function createDrawRules({
         'Empate automático por repetição quíntupla!'
       );
 
-      console.log(
-        'EMPATE AUTOMÁTICO: 5 REPETIÇÕES!'
-      );
 
       return true;
     }

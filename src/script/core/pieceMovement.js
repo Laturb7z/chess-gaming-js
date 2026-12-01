@@ -14,7 +14,7 @@ import { isKingDestinationSafe } from "./gameRules.js";
 export function isValidKnightMove(startRow, startCol, endRow, endCol) {
   const rowDiff = Math.abs(endRow - startRow);
   const colDiff = Math.abs(endCol - startCol);
-  
+
   return (rowDiff === 2 && colDiff === 1) ||
     (rowDiff === 1 && colDiff === 2);
 }
@@ -23,7 +23,7 @@ export function isValidKnightMove(startRow, startCol, endRow, endCol) {
 export function isValidBishopMove(currentRow, currentCol, newRow, newCol, board = document) {
   const rowDiff = Math.abs(newRow - currentRow);
   const colDiff = Math.abs(newCol - currentCol);
-  
+
   return rowDiff === colDiff &&
     colDiff > 0 &&
     isPathClear(currentRow, currentCol, newRow, newCol, board);
@@ -41,7 +41,7 @@ export function isValidRookMove(currentRow, currentCol, newRow, newCol, board = 
 export function isValidQueenMove(currentRow, currentCol, newRow, newCol, board = document) {
   const rowDiff = Math.abs(newRow - currentRow);
   const colDiff = Math.abs(newCol - currentCol);
-  
+
   return (
     currentRow === newRow ||
     currentCol === newCol ||
@@ -62,7 +62,7 @@ export function isValidPawnMove(
   const forwardDirection = piece.classList.contains('white') ? -1 : 1;
   const rowDiff = newRow - currentRow;
   const colDiff = Math.abs(newCol - currentCol);
-  
+
   if (
     rowDiff === forwardDirection &&
     colDiff === 0 &&
@@ -70,7 +70,7 @@ export function isValidPawnMove(
   ) {
     return true;
   }
-  
+
   if (
     rowDiff === forwardDirection * 2 &&
     colDiff === 0 &&
@@ -78,11 +78,11 @@ export function isValidPawnMove(
     !isOccupiedSquare(newRow, newCol)
   ) {
     const intermediateRow = currentRow + forwardDirection;
-    
+
     return !isOccupiedSquare(intermediateRow, currentCol, board) &&
       !isOccupiedSquare(newRow, newCol);
   }
-  
+
   if (
     rowDiff === forwardDirection &&
     colDiff === 1 &&
@@ -90,7 +90,7 @@ export function isValidPawnMove(
   ) {
     return true;
   }
-  
+
   // En Passant
   if (
     enPassantTarget &&
@@ -108,7 +108,7 @@ export function isValidPawnMove(
   ) {
     return true;
   }
-  
+
   return false;
 }
 
@@ -116,17 +116,17 @@ export function isValidPawnMove(
 export function isValidWhiteKingMove(startRow, startCol, endRow, endCol, board = document) {
   const rowDiff = Math.abs(endRow - startRow);
   const colDiff = Math.abs(endCol - startCol);
-  
+
   if (Math.max(rowDiff, colDiff) === 1) {
     return isKingDestinationSafe(
       startRow, startCol, endRow, endCol, 'white', board
     );
   }
-  
+
   // Roque curto
   if (rowDiff === 0 && colDiff === 2 && endCol === 6) {
     const rookCol = 7;
-    
+
     if (
       isOccupiedSquare(startRow, rookCol, board) &&
       !isPieceMoved('white', 'Rook-K-W', board)
@@ -135,11 +135,11 @@ export function isValidWhiteKingMove(startRow, startCol, endRow, endCol, board =
         !isOccupiedSquare(startRow, 6, board);
     }
   }
-  
+
   // Roque longo
   if (rowDiff === 0 && colDiff === 2 && endCol === 2) {
     const rookCol = 0;
-    
+
     if (
       isOccupiedSquare(startRow, rookCol, board) &&
       !isPieceMoved('white', 'Rook-Q-W', board)
@@ -149,7 +149,7 @@ export function isValidWhiteKingMove(startRow, startCol, endRow, endCol, board =
         !isOccupiedSquare(startRow, 3, board);
     }
   }
-  
+
   return false;
 }
 
@@ -157,17 +157,17 @@ export function isValidWhiteKingMove(startRow, startCol, endRow, endCol, board =
 export function isValidBlackKingMove(startRow, startCol, endRow, endCol, board = document) {
   const rowDiff = Math.abs(endRow - startRow);
   const colDiff = Math.abs(endCol - startCol);
-  
+
   if (Math.max(rowDiff, colDiff) === 1) {
     return isKingDestinationSafe(
       startRow, startCol, endRow, endCol, 'black', board
     );
   }
-  
+
   // Roque curto
   if (rowDiff === 0 && colDiff === 2 && endCol === 6) {
     const rookCol = 7;
-    
+
     if (
       isOccupiedSquare(startRow, rookCol, board) &&
       !isPieceMoved('black', 'Rook-K-B', board)
@@ -176,11 +176,11 @@ export function isValidBlackKingMove(startRow, startCol, endRow, endCol, board =
         !isOccupiedSquare(startRow, 6, board);
     }
   }
-  
+
   // Roque longo
   if (rowDiff === 0 && colDiff === 2 && endCol === 2) {
     const rookCol = 0;
-    
+
     if (
       isOccupiedSquare(startRow, rookCol, board) &&
       !isPieceMoved('black', 'Rook-Q-B', board)
@@ -190,7 +190,7 @@ export function isValidBlackKingMove(startRow, startCol, endRow, endCol, board =
         !isOccupiedSquare(startRow, 3, board);
     }
   }
-  
+
   return false;
 }
 
@@ -205,7 +205,7 @@ export function isValidMove(
   const currentRow = parseInt(piece.dataset.row);
   const currentCol = parseInt(piece.dataset.col);
   const pieceType = piece.dataset.type;
-  
+
   switch (pieceType) {
     case 'Pawn':
       return isValidPawnMove(
@@ -217,31 +217,31 @@ export function isValidMove(
         enPassantTarget,
         board
       );
-      
+
     case 'Knight-B':
     case 'Knight-W':
       return isValidKnightMove(currentRow, currentCol, newRow, newCol);
-      
+
     case 'Bishop-W':
     case 'Bishop-B':
       return isValidBishopMove(currentRow, currentCol, newRow, newCol, board);
-      
+
     case 'Rook-Q-B':
     case 'Rook-K-B':
     case 'Rook-Q-W':
     case 'Rook-K-W':
       return isValidRookMove(currentRow, currentCol, newRow, newCol, board);
-      
+
     case 'Queen-W':
     case 'Queen-B':
       return isValidQueenMove(currentRow, currentCol, newRow, newCol, board);
-      
+
     case 'King-W':
       return isValidWhiteKingMove(currentRow, currentCol, newRow, newCol, board);
-      
+
     case 'King-B':
       return isValidBlackKingMove(currentRow, currentCol, newRow, newCol, board);
-      
+
     default:
       return false;
   }
