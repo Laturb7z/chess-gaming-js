@@ -113,7 +113,7 @@ try{
  await Promise.all(responseTasks);const modules=served.get(p);for(const path of paths)assert(modules.has(path),path);for(const x of modules.values())assert.equal(x.actual,x.original);evidence.push({fingerprint,diagnosticInit:true,modules:modules.size});}
  return evidence;});
  await check('PB13',async()=>{assert.deepEqual(violations,[]);return {local:true,expectedBlocked:expected.length};});
- if(process.env.AUDIT_FULL==='1'){
+ if(process.env.AUDIT_PHASE==='2'||process.env.AUDIT_FULL==='1'){
   // Não executar cenários enquanto qualquer preflight obrigatório estiver incompleto.
   const required=results.filter(x=>!['PB05','PB06'].includes(x.id));
   for(const id of ['PB05','PB06']){const r=JSON.parse(await readFile(out+'/'+id+'.json','utf8'));required.push(...r.results);}
@@ -132,4 +132,4 @@ try{
  }
 
  }
-}catch(e){results.push({id:'execution',status:'FAIL',error:String(e.name||'Error')});}finally{for(const c of contexts)await c.close().catch(()=>{});await browser?.close().catch(()=>{});await Promise.allSettled(responseTasks);if(server)await new Promise(r=>server.close(r));await env?.cleanup();for(let i=1;!isolatedProbe&&i<=13;i++){const id='PB'+String(i).padStart(2,'0');if(!results.some(r=>r.id===id))results.push({id,status:'NOT_EXECUTABLE',reason:'execução interrompida'});}const code=violations.length||results.some(r=>r.status==='FAIL')?1:results.some(r=>r.status!=='PASS')?2:0;await writeFile(out+'/'+(isolatedProbe||'report')+'.json',JSON.stringify({phase:process.env.AUDIT_FULL==='1'?3:1,exitCode:code,results,violations,expected,rulesHash,fingerprint,served:[...served.values()].map(m=>[...m]),browserEvents},null,2));process.exitCode=code;}
+}catch(e){results.push({id:'execution',status:'FAIL',error:String(e.name||'Error')});}finally{for(const c of contexts)await c.close().catch(()=>{});await browser?.close().catch(()=>{});await Promise.allSettled(responseTasks);if(server)await new Promise(r=>server.close(r));await env?.cleanup();for(let i=1;!isolatedProbe&&i<=13;i++){const id='PB'+String(i).padStart(2,'0');if(!results.some(r=>r.id===id))results.push({id,status:'NOT_EXECUTABLE',reason:'execução interrompida'});}const code=violations.length||results.some(r=>r.status==='FAIL')?1:results.some(r=>r.status!=='PASS')?2:0;await writeFile(out+'/'+(isolatedProbe||'report')+'.json',JSON.stringify({phase:process.env.AUDIT_PHASE==='2'?2:process.env.AUDIT_FULL==='1'?3:1,exitCode:code,results,violations,expected,rulesHash,fingerprint,served:[...served.values()].map(m=>[...m]),browserEvents},null,2));process.exitCode=code;}
