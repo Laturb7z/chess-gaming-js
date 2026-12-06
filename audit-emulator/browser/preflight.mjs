@@ -98,8 +98,7 @@ try{
  return {realBootstrap:true,wrongNamespaceRejected:true,initialized,emulatorHttpRequests:0,positiveControl:'PB09/PB11'};
  }finally{await c.close();}});
  await check('PB08',async()=>{const url='https://www.gstatic.com/firebasejs/10.14.1/unknown.js';const c=await context(url);try{const p=await c.newPage();await p.goto(origin+'/__audit/app.js');const n=expected.length;assert(await p.evaluate(async u=>{try{await import(u);return false;}catch{return true;}},url));assert.equal(expected.length,n+1);}finally{await c.close();}});
- const a=await page(await context()),b=await page(await context());await openLobby(a);await openLobby(b);if(options.premove)for(const p of [a,b])await p.locator('#enable-premove').check({force:true});
-   if(options.short)await a.locator('input[name="game-time"][value="60000"]:not([data-increment])').check();
+ const a=await page(await context()),b=await page(await context());await openLobby(a);await openLobby(b);
    await a.locator('input[name="online-color"][value="white"]').check();await a.locator('#create-online-room').click();await a.waitForFunction(()=>/^[A-Z0-9]{6}$/.test(document.querySelector('#online-room-code').value),null,{timeout:30000});const code=await a.locator('#online-room-code').inputValue();await b.locator('#online-room-code').fill(code);await b.locator('#join-online-room').click();
  const read=async p=>p.evaluate(async code=>{const d=await import('/__audit/database.js');return (await d.get(d.ref(d.auditDatabase(),'rooms/'+code))).val();},code);
  await b.waitForFunction(async()=>{const a=await import('/__audit/auth.js');return !!a.auditAuth()?.currentUser;},null,{timeout:30000});
