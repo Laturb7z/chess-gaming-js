@@ -3,7 +3,7 @@
 // Rev17 — ver src/script/systems/onlineLobby.js para a explicação completa do mecanismo de
 // fingerprint de build (scripts/build-fingerprint.mjs). O formato de chave de posição definido
 // aqui é usado pela reconciliação/compactação da timeline online.
-export const BUILD_FINGERPRINT = '600a9edad4b5048b73ba7265defd8fc121f15a755f7d13923ebc6816980029f8';
+export const BUILD_FINGERPRINT = '1aa4be5b682453eaf48e7d1c960c611c0c8a7aac1a641c932db442d0f64c3609';
 
 // Chave exata, sem hash: tabuleiro, turno, direitos de roque e en passant legal.
 export function compactPositionKey(state) {

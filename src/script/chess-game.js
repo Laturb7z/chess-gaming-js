@@ -5,7 +5,7 @@ import { expandOnlineTimeline } from './systems/onlineTimeline.js';
 // fingerprint de build (scripts/build-fingerprint.mjs). chess-game.js orquestra a aplicação de
 // estado/outcome/bloqueio de sincronização em torno da publicação online, por isso participa do
 // mesmo conjunto de módulos críticos identificados.
-export const BUILD_FINGERPRINT = '600a9edad4b5048b73ba7265defd8fc121f15a755f7d13923ebc6816980029f8';
+export const BUILD_FINGERPRINT = '1aa4be5b682453eaf48e7d1c960c611c0c8a7aac1a641c932db442d0f64c3609';
 
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";
 import { BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
@@ -35,7 +35,7 @@ import { createEngineAssistance } from "./ai/engineAssistance.js";
 import { createArchiveMoveAnalysis } from "./ai/archiveMoveAnalysis.js";
 import { calculatePlayerAccuracy, getMoveFeedbackLabels } from './ai/moveFeedback.js';
 import { createBoardManager } from "./core/board.js";
-import { createStartPosition, validateSuccessor, matchesStartPosition, derivedGameFlags } from "./core/moveValidator.js";
+import { createStartPosition, validateSuccessor, matchesStartPosition, derivedGameFlags, boardOutcome } from "./core/moveValidator.js";
 import { normalizeChessSession, getChess960Position } from "./chess960/chess960.js";
 import { createGameMenu, updateFinishedOnlineActionsUI } from "./ui/gameMenu.js";
 import { createMoveHighlights, createBoardEffects, getBoardDisplacements } from "./ui/moveHighlights.js";
@@ -4615,6 +4615,12 @@ document.addEventListener('DOMContentLoaded', function() {
     } finally { onlineApplying = false; }
     
     syncAuthoritativeOnlineClock(match);
+
+    // Registra o encerramento derivado do tabuleiro remoto somente após validar e aplicar o histórico.
+    if (receivedFinalResult && ply > 0 && verified.shadow && !onlineSyncBlocked && !resultRegistered && !onlinePublication.current()) {
+      const terminal = boardOutcome(verified.shadow);
+      if (terminal.over && terminal.result === gameResult) consolidateGameResult(gameResult);
+    }
     
     if (currentPlayer === onlineSide) premove.flush();
     else premove.refreshVisual();

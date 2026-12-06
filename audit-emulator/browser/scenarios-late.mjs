@@ -50,7 +50,11 @@ export async function runLateScenarios(h){
    }catch(error){step.observed=await summarize().catch(()=>null);step.events=(await diagnostics(p)).slice(mark).filter(v=>['publish-start','publish-end','invalidate-match','reconciliation-blocked-ui','receive-state'].includes(v.event)).map(v=>({event:v.event,kind:v.kind,reason:v.reason,classification:v.classification,ply:v.ply,nextPly:v.nextPly}));throw error;}
   }
   e.stage='mate-result';const r=await q.read();assert.equal(r.match.state.gameOver,true);assert.equal(r.match.state.gameResult,'0-1');
-  e.stage='mate-archive-pgn';Object.assign(e,await terminal(q,'0-1',['f3','e5','g4','Qh4#']));return {};
+  e.stage='mate-archive-pgn';
+  const auditStorage=async()=>Promise.all([q.a,q.b].map(async(p,i)=>{const x=await storage(p);return {side:i?'black':'white',registered:x.registered.length,played:x.stats.pvp.played,archives:x.records.length,loaded:x.records.filter(Boolean).length,results:x.records.filter(Boolean).map(r=>r.result),sans:x.records.filter(Boolean).map(r=>r.finalState.moveHistory.map(m=>m.san))};}));
+  e.storageBefore=await auditStorage();
+  try{Object.assign(e,await terminal(q,'0-1',['f3','e5','g4','Qh4#']));}finally{e.storageAfter=await auditStorage();}
+  return {};
  });
  for(const type of ['abandon','abort'])await test('D4-'+type,async(e,open)=>{const q=await open();await until(async()=> (await q.read()).match?.ply===0);if(type==='abandon')await play(q,[[q.a,'e2','e4']]);e.stage='presence-ready';await until(async()=>{const s=await q.read();return s.presence?.[s.players?.black?.sessionId]===true;});e.stage='real-disconnect';await q.b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOffline(d.auditDatabase());});const r=await until(async()=>{const s=await q.read();return s.outcome?s:null;},30000);assert.equal(r.outcome.type,type);assert.equal(r.outcome.loser,'black');assert.equal(r.match.ply,type==='abandon'?1:0);e.stage='storage';if(type==='abandon'){const s=await until(async()=>{const x=await storage(q.a);return x.records.length===1&&x.records[0]?x:null;});assert.equal(s.records[0].result,'1-0');assert.deepEqual(s.records[0].finalState.moveHistory.map(m=>m.san),['e4']);assert.equal(s.stats.pvp.played,1);}else{await sleep(1000);assert.equal((await storage(q.a)).records.length,0);assert.equal((await storage(q.a)).stats.pvp.played,0);}return {evidence:{outcome:type,loser:'black',confirmedPly:r.match.ply}};});
  pending('C6-stale-publication','callbacks do listener cobertos separadamente; resposta de publicação/reconciliação pendente atravessando mudança de geração ainda não reproduzida');
@@ -76,6 +80,13 @@ export async function runLateScenarios(h){
     const early=await q.read();const interim=(await diagnostics(q.b)).slice(mark);
     if(blockedUI&&early.match?.ply===2&&!early.outcome&&!interim.some(v=>v.event==='reconciliation-confirmed'||v.event==='reconciliation-recovered-ui')&&JSON.stringify(await history(q.a))===JSON.stringify(['e4','e5'])){
      ev.advanceAttempted=true;await move(q.a,'g1','f3');await until(async()=> (await q.read()).match?.ply===3,5000).catch(()=>null);
+    }
+    // Tenta restabelecer a conexão pelo SDK real, sem suprimir a presença ou o abandono.
+    if(blockedUI){
+     ev.reconnectRequested=true;
+     await q.b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOffline(d.auditDatabase());d.goOnline(d.auditDatabase());});
+     const connected=await until(async()=> (await diagnostics(q.b)).slice(mark).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>q.wire.interrupted.at),15000).catch(()=>null);
+     ev.reconnected=Boolean(connected);ev.reconnectGeneration=connected?.connectionGeneration??null;
     }
     await sleep(5500);const after=(await diagnostics(q.b)).slice(mark);const starts=after.filter(v=>v.event==='publish-start'&&v.nextPly===2);const remote=await q.read();
     const confirmation=after.find(v=>v.event==='reconciliation-confirmed'&&['confirmed','confirmed-advanced'].includes(v.outcome));

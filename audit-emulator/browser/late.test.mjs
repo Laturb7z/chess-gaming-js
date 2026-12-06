@@ -46,3 +46,19 @@ test('D4: mate do louco é sequência legal e termina 0-1',()=>{
  let pos=createStartPosition();for(const uci of ['f2f3','e7e5','g2g4','d8h4']){assert.equal(boardOutcome(pos).over,false);const legal=legalMoves(pos).filter(m=>coord(m.from)+coord(m.to)===uci&&!m.promo&&!m.castle);assert.equal(legal.length,1,uci);pos=advance(pos,legal[0]);}
  assert.deepEqual(boardOutcome(pos),{over:true,result:'0-1',reason:'checkmate'});
 });
+
+// Executa o trecho real de consolidação recebido, com dependências controladas.
+// Não substitui o teste integrado D4 (DOM, listener, IndexedDB e PGN).
+import {runInNewContext} from 'node:vm';
+test('D4: consolidação do resultado remoto exige posição terminal validada e não duplica registros',()=>{
+ const source=readFileSync(new URL('../../src/script/chess-game.js',import.meta.url),'utf8');
+ const start=source.indexOf('    if (receivedFinalResult && ply > 0 && verified.shadow');
+ const end=source.indexOf('\n    }',start)+6;assert(start>=0&&end>start);
+ const fragment=source.slice(start,end);
+ let mate=createStartPosition();for(const uci of ['f2f3','e7e5','g2g4','d8h4'])mate=advance(mate,legalMoves(mate).find(m=>coord(m.from)+coord(m.to)===uci));
+ const calls=[];const ctx={receivedFinalResult:true,ply:4,verified:{shadow:mate},onlineSyncBlocked:false,resultRegistered:false,onlinePublication:{current:()=>null},boardOutcome,gameResult:'0-1',consolidateGameResult:r=>{calls.push(r);ctx.resultRegistered=true;}};
+ runInNewContext(fragment,ctx);runInNewContext(fragment,ctx);assert.deepEqual(calls,['0-1']);
+ for(const overrides of [{receivedFinalResult:false},{ply:0},{verified:{shadow:null}},{onlineSyncBlocked:true},{onlinePublication:{current:()=>({})}},{gameResult:'1-0'},{verified:{shadow:createStartPosition()}}]){
+  ctx.resultRegistered=false;runInNewContext(fragment,{...ctx,...overrides});assert.deepEqual(calls,['0-1']);
+ }
+});
