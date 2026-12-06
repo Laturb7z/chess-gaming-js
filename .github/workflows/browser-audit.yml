@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21.0.7+6'
+          java-version: '21'
       - name: Prepare dependencies (network allowed)
         run: |
           mkdir -p artifacts
