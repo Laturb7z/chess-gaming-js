@@ -6,10 +6,18 @@ export function auditDatabase(){return instance;}
 
 // Adaptador experimental: somente entrega do offset; demais snapshots permanecem reais.
 import {onValue as realOnValue} from 'firebase/database';
+let duplicate=null;
+export function auditArmDuplicate(path){if(duplicate)throw Error('duplicate already armed');duplicate={path,deliveries:0};}
+export function auditDuplicateStatus(){return duplicate?{deliveries:duplicate.deliveries}:null;}
 let injectedOffset=null;
 const offsets=new Set();
 export function onValue(ref,callback,...args){
- if(!ref.toString().includes('/.info/serverTimeOffset'))return realOnValue(ref,callback,...args);
+ if(!ref.toString().includes('/.info/serverTimeOffset'))return realOnValue(ref,snapshot=>{
+  const g=duplicate;
+  const replay=g&&g.deliveries===0&&new URL(ref.toString()).pathname===g.path&&snapshot.val()?.outcome?.type==='resign';
+  callback(snapshot);
+  if(replay){g.deliveries=1;callback(snapshot);g.deliveries=2;}
+ },...args);
  const entry={callback,last:null};offsets.add(entry);
  const unsubscribe=realOnValue(ref,snapshot=>{entry.last=snapshot;deliverOffset(entry);},...args);
  return ()=>{offsets.delete(entry);unsubscribe();};

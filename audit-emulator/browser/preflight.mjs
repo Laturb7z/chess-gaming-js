@@ -122,6 +122,7 @@ try{
   else await runScenarios({record:r=>results.push(r),pair:async(options={})=>{
    const ca=await context(),cb=await context();try{
    const a=await page(ca),b=await page(cb);await openLobby(a);await openLobby(b);
+   if(options.chess960){await a.locator('input[name="chess-variant"][value="chess960"]').check();await a.locator('#chess960-position').fill('518');}
    if(options.premove)for(const p of [a,b])await p.locator('#enable-premove').check({force:true});
    if(options.short)await a.locator('input[name="game-time"][value="60000"]:not([data-increment])').check();
    await a.locator('input[name="online-color"][value="white"]').check();await a.locator('#create-online-room').click();
