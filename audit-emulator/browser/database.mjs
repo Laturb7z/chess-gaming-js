@@ -26,3 +26,11 @@ export function auditReleaseRead(){if(!gate?.arrived)throw Error('leitura não c
 export async function get(ref){const g=gate;const snapshot=await realGet(ref);if(g&&gate===g&&!g.arrived&&new URL(ref.toString()).pathname===g.path){g.arrived=true;await new Promise(resolve=>{g.resolve=resolve;});gate=null;}return snapshot;}
 
 export function auditOffsetStatus(){const entries=[...offsets].filter(e=>e.last);return {ready:entries.length>0,real:entries.at(-1)?.last.val()??null,injected:injectedOffset};}
+
+// Retém a rejeição real selecionada, sem substituir o erro do SDK.
+import {runTransaction as realTransaction} from 'firebase/database';
+let rejectionGate=null;
+export function auditArmRejection(path,count=3){if(rejectionGate||!Number.isInteger(count)||count<1)throw Error('gate inválido');rejectionGate={path,count,seen:0,arrived:false};}
+export function auditRejectionStatus(){const g=rejectionGate;return g?{seen:g.seen,arrived:g.arrived,code:g.code??null}:null;}
+export function auditReleaseRejection(){const g=rejectionGate;if(!g?.arrived)throw Error('rejeição não chegou');rejectionGate=null;g.resolve();}
+export async function runTransaction(ref,update,...args){const g=rejectionGate;try{return await realTransaction(ref,update,...args);}catch(error){if(g&&g===rejectionGate&&new URL(ref.toString()).pathname===g.path&&/permission[_ -]?denied/i.test(error.code||error.message||'')){g.seen++;if(g.seen===g.count){g.code=error.code||'permission_denied';g.arrived=true;await new Promise(resolve=>{g.resolve=resolve;});}}throw error;}}
