@@ -9,10 +9,11 @@ run() {
 }
 # Cada controle de indisponibilidade usa um processo de emulador separado.
 mkdir -p artifacts
+node --test late.test.mjs
 rm -f artifacts/PB05.json artifacts/PB06.json artifacts/report.json artifacts/combined.json
 set +e
 run database 'AUDIT_PROBE=PB05 timeout 90s node preflight.mjs'; a=$?
 run auth 'AUDIT_PROBE=PB06 timeout 90s node preflight.mjs'; b=$?
-run auth,database 'AUDIT_PHASE=4 timeout 600s node preflight.mjs'; c=$?
+run auth,database 'AUDIT_PHASE=6 timeout 900s node preflight.mjs'; c=$?
 set -e
 node merge-reports.mjs "$a" "$b" "$c"

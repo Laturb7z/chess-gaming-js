@@ -1,3 +1,4 @@
+import {runLateScenarios} from './scenarios-late.mjs';
 import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
 import {readFile} from 'node:fs/promises';
@@ -8,7 +9,7 @@ async function board(p){return p.locator('#chessboard .chess-piece').evaluateAll
 async function move(p,from,to){for(const s of [from,to]){const col=s.charCodeAt(0)-97,row=8-Number(s[1]);await p.locator(`#chessboard [data-row="${row}"][data-col="${col}"]`).first().click();}}
 async function download(p,selector){const [d]=await Promise.all([p.waitForEvent('download',{timeout:10000}),p.locator(selector).click()]);return readFile(await d.path(),'utf8');}
 async function storage(p){return p.evaluate(async()=>{const m=await import('/src/script/systems/gameStats.js');const index=m.getFinishedGames();return {registered:JSON.parse(localStorage.getItem('chess-game-registered-results')||'[]'),stats:m.getGameStats(),index,records:await Promise.all(index.map(x=>m.loadFinishedGame(x.id)))};});}
-export async function runScenarios({pair,record}){
+export async function runScenarios({pair,record,adminInvalidState}){
  const pending=(id,reason)=>record({id,status:'NOT_IMPLEMENTED',reason});
  let evidence={};
  const test=async(id,fn)=>{evidence={};try{record({id,status:'PASS',evidence:await fn()});return true;}catch(e){record({id,status:'FAIL',error:e.name,stage,reason:e.code==='ERR_ASSERTION'?'assertion failed':e.message==='condition timeout'?'condition timeout':'operation failed',evidence});return false;}};
@@ -156,5 +157,5 @@ export async function runScenarios({pair,record}){
   await sleep(1200);for(const [i,p] of pages.entries())assert.deepEqual(await storage(p),archives[i]);assert.deepEqual((await q.read()).match,terminal.match);return {sameSnapshotDeliveredTwice:true,archives:archives.map(s=>s.records.length),statsStable:true};
  }finally{await q.close();}});
  if(process.env.AUDIT_PHASE==='4')return;
- for(const [id,reason] of Object.entries({'C1':'coordenação terceira rejeição/restauração pendente','C2':'falha real de restauração não implementada','C3.1':'correlação de transação em voo pendente','C3.2':'uncertain genuíno não implementado','C3.3':'confirmação tardia pendente','C4.1':'concorrência durante reconciliação pendente','C4.2':'gate de snapshots pendente','C4.3':'estado administrativo isolado pendente','C5':'modalidades de interação durante bloqueio pendentes','C6':'callbacks obsoletos pendentes','D1':'timeout durante bloqueio pendente','D2':'PGN durante bloqueio e replay pendentes','D3':'convergência após falha pendente','D4':'matriz de resultados pendente','D5':'idempotência após duplicação/reconexão pendente','B3-browser':'depende de C3.2'}))pending(id,reason);
+ await runLateScenarios({pair,record,adminInvalidState,until,sleep,diagnostics,board,move,download,storage,shim,history,blocked,recover});
 }

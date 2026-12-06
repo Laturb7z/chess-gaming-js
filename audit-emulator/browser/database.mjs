@@ -7,12 +7,27 @@ export function auditDatabase(){return instance;}
 // Adaptador experimental: somente entrega do offset; demais snapshots permanecem reais.
 import {onValue as realOnValue} from 'firebase/database';
 let duplicate=null;
+// Retenção experimental de um snapshot real, apenas no caminho/round/ply selecionados.
+let snapshotGate=null;
+export function auditArmSnapshot(path,round,ply){if(snapshotGate)throw Error('snapshot gate active');snapshotGate={path,round,ply,events:[],held:null};}
+export function auditSnapshotStatus(){const g=snapshotGate;return g?{held:!!g.held,events:g.events.slice()}:null;}
+export function auditReleaseSnapshot(){const g=snapshotGate;if(!g?.held)throw Error('snapshot not held');const h=g.held;g.held=null;g.events.push({kind:'delivery',round:g.round,ply:g.ply,retained:true});h.callback(h.snapshot);}
+
 export function auditArmDuplicate(path){if(duplicate)throw Error('duplicate already armed');duplicate={path,deliveries:0};}
 export function auditDuplicateStatus(){return duplicate?{deliveries:duplicate.deliveries}:null;}
 let injectedOffset=null;
 const offsets=new Set();
 export function onValue(ref,callback,...args){
  if(!ref.toString().includes('/.info/serverTimeOffset'))return realOnValue(ref,snapshot=>{
+  const sg=snapshotGate;
+  const data=snapshot.val();
+  const samePath=sg&&new URL(ref.toString()).pathname===sg.path;
+  if(samePath){
+   const round=data?.round??0,ply=data?.match?.ply??null;
+   sg.events.push({kind:'arrival',round,ply});
+   if(!sg.held&&!sg.events.some(e=>e.kind==='held')&&round===sg.round&&ply===sg.ply){sg.held={callback,snapshot};sg.events.push({kind:'held',round,ply});return;}
+   sg.events.push({kind:'delivery',round,ply,retained:false});
+  }
   const g=duplicate;
   const replay=g&&g.deliveries===0&&new URL(ref.toString()).pathname===g.path&&snapshot.val()?.outcome?.type==='resign';
   callback(snapshot);

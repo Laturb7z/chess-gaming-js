@@ -16,11 +16,21 @@ async function databaseAvailability(){
  });
 }
 const databaseChecks=[];
-async function context(probe=null,mode='normal'){const c=await browser.newContext({serviceWorkers:'block',permissions:['clipboard-read','clipboard-write']});contexts.push(c);await c.route('**/*',async r=>{if(violated)return r.abort();const url=r.request().url();if(mode==='missing'&&mapped.get(url)==='/__audit/app.js'){expected.push({kind:'missing-adapter'});return r.abort();}if(mapped.has(url)){const target=mapped.get(url);if(mode==='broken'&&target==='/__audit/app.js')return r.fulfill({status:200,contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-broken")'});if(target.endsWith('.css')){const css=await readFile('node_modules/@fortawesome/fontawesome-free/css/all.min.css','utf8');if(violated)return r.abort();return r.fulfill({contentType:'text/css',body:css.replaceAll('../webfonts/',origin+'/__vendor/@fortawesome/fontawesome-free/webfonts/')});}if(mode==='wrong-namespace'&&target==='/__audit/app.js')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`import {auditWrongNamespace} from ${JSON.stringify(origin+target)}; auditWrongNamespace(); export * from ${JSON.stringify(origin+target)};`});if(target==='/__audit/database.js'&&mode!=='raw-database-probe'){
+const adminEligible=new Set();
+async function context(probe=null,mode='normal',wire=null){const c=await browser.newContext({serviceWorkers:'block',permissions:['clipboard-read','clipboard-write']});contexts.push(c);await c.route('**/*',async r=>{if(violated)return r.abort();const url=r.request().url();if(mode==='missing'&&mapped.get(url)==='/__audit/app.js'){expected.push({kind:'missing-adapter'});return r.abort();}if(mapped.has(url)){const target=mapped.get(url);if(mode==='broken'&&target==='/__audit/app.js')return r.fulfill({status:200,contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-broken")'});if(target.endsWith('.css')){const css=await readFile('node_modules/@fortawesome/fontawesome-free/css/all.min.css','utf8');if(violated)return r.abort();return r.fulfill({contentType:'text/css',body:css.replaceAll('../webfonts/',origin+'/__vendor/@fortawesome/fontawesome-free/webfonts/')});}if(mode==='wrong-namespace'&&target==='/__audit/app.js')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`import {auditWrongNamespace} from ${JSON.stringify(origin+target)}; auditWrongNamespace(); export * from ${JSON.stringify(origin+target)};`});if(target==='/__audit/database.js'&&mode!=='raw-database-probe'){
  const availability=await databaseAvailability();databaseChecks.push(availability);
  if(violated)return r.abort();
  if(availability!=='available')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-database-unavailable")'});
- }if(target.startsWith('/__audit/'))return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`export * from ${JSON.stringify(origin+target)};`});const body=await readFile('node_modules'+target.slice(9));if(violated)return r.abort();return r.fulfill({contentType:'text/javascript',body});}if(allowed(url))return r.continue();const item={kind:'http',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);await r.abort().catch(()=>{});});await c.routeWebSocket('**/*',ws=>{if(violated){ws.close();return;}const url=ws.url();if(allowed(url,true)){ws.connectToServer();return;}const item={kind:'ws',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);ws.close();});return c;}
+ }if(target.startsWith('/__audit/'))return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`export * from ${JSON.stringify(origin+target)};`});const body=await readFile('node_modules'+target.slice(9));if(violated)return r.abort();return r.fulfill({contentType:'text/javascript',body});}if(allowed(url))return r.continue();const item={kind:'http',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);await r.abort().catch(()=>{});});await c.routeWebSocket('**/*',ws=>{if(violated){ws.close();return;}const url=ws.url();if(allowed(url,true)){
+ const serverSocket=ws.connectToServer();
+ if(wire){
+  // Somente conexão local: observa a escrita real e interrompe a entrega de sua resposta.
+  const envelope=raw=>{try{const msg=JSON.parse(typeof raw==='string'?raw:raw.toString());return msg.t==='d'?msg.d:null;}catch{return null;}};
+  ws.onMessage(raw=>{if(violated){ws.close();return;}const e=envelope(raw),body=e?.b;serverSocket.send(raw);if(wire.arm&&!wire.sent&&e?.a==='p'&&body?.p===wire.arm.path&&body?.d?.match?.ply===wire.arm.ply&&Number.isInteger(e.r)){wire.sent={request:e.r,at:Date.now(),ply:wire.arm.ply,socket:serverSocket};}});
+  serverSocket.onMessage(raw=>{if(violated){ws.close();return;}const e=envelope(raw);if(wire.sent&&!wire.interrupted&&serverSocket===wire.sent.socket&&e?.r===wire.sent.request){wire.interrupted={at:Date.now(),ackObserved:true};serverSocket.close();ws.close();return;}ws.send(raw);});
+ }
+ return;
+}const item={kind:'ws',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);ws.close();});return c;}
 async function page(c){const p=await c.newPage();const modules=new Map();served.set(p,modules);p.on('console',m=>browserEvents.push({type:m.type()}));p.on('pageerror',()=>browserEvents.push({type:'pageerror'}));p.on('response',r=>{const task=(async()=>{try{const u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/src/')&&u.pathname.endsWith('.js')){const actual=hash(await r.body());const original=hash(await readFile('../..'+u.pathname));modules.set(u.pathname,{actual,original});if(actual!==original)violation({kind:'integrity',path:u.pathname});}}catch{violation({kind:'response-integrity'});}})();responseTasks.push(task);});await p.goto(origin,{waitUntil:'load'});return p;}
 async function openLobby(p){await p.locator('input[name="game-mode"][value="online"]').check();}
 async function room(p){return p.evaluate(async()=>{const d=await import('/__audit/database.js');const a=await import('/__audit/auth.js');return {uid:a.auditAuth()?.currentUser?.uid,ready:!!d.auditDatabase()};});}
@@ -114,26 +124,32 @@ try{
  await Promise.all(responseTasks);const modules=served.get(p);for(const path of paths)assert(modules.has(path),path);for(const x of modules.values())assert.equal(x.actual,x.original);evidence.push({fingerprint,diagnosticInit:true,modules:modules.size});}
  return evidence;});
  await check('PB13',async()=>{assert.deepEqual(violations,[]);return {local:true,expectedBlocked:expected.length};});
- if(['2','3','4'].includes(process.env.AUDIT_PHASE)||process.env.AUDIT_FULL==='1'){
+ if(['2','3','4','5','6'].includes(process.env.AUDIT_PHASE)||process.env.AUDIT_FULL==='1'){
   // Não executar cenários enquanto qualquer preflight obrigatório estiver incompleto.
   const required=results.filter(x=>!['PB05','PB06'].includes(x.id));
   for(const id of ['PB05','PB06']){const r=JSON.parse(await readFile(out+'/'+id+'.json','utf8'));required.push(...r.results);}
   if(required.some(x=>x.status!=='PASS'))results.push({id:'F2-F6',status:'NOT_EXECUTABLE',reason:'preflight obrigatório incompleto'});
-  else await runScenarios({record:r=>results.push(r),pair:async(options={})=>{
-   const ca=await context(),cb=await context();try{
+  else await runScenarios({record:r=>results.push(r),adminInvalidState:async(code,match)=>{
+   // Administração exclusivamente no emulador local e em sala recém-criada pelo cenário C4.3.
+   assert.equal(process.env.BROWSER_AUDIT_ISOLATED,'1');assert.match(code,/^[A-Z0-9]{6}$/);assert(adminEligible.delete(code),'sala não reservada para cenário administrativo');
+   await env.withSecurityRulesDisabled(async ctx=>{const r=ctx.database().ref('rooms/'+code+'/match');await r.set(match);});
+  },pair:async(options={})=>{
+   const wire=options.wire?{}:null;const ca=await context(),cb=await context(null,'normal',wire);try{
    const a=await page(ca),b=await page(cb);await openLobby(a);await openLobby(b);
    if(options.chess960){await a.locator('input[name="chess-variant"][value="chess960"]').check();await a.locator('#chess960-position').fill('518');}
    if(options.premove)for(const p of [a,b])await p.locator('#enable-premove').check({force:true});
    if(options.short)await a.locator('input[name="game-time"][value="60000"]:not([data-increment])').check();
+   if(options.twoPlusOne)await a.locator('input[name="game-time"][value="120000"][data-increment="1000"]').check();
    await a.locator('input[name="online-color"][value="white"]').check();await a.locator('#create-online-room').click();
    await a.waitForFunction(()=>/^[A-Z0-9]{6}$/.test(document.querySelector('#online-room-code').value),null,{timeout:30000});
    const code=await a.locator('#online-room-code').inputValue();await b.locator('#online-room-code').fill(code);await b.locator('#join-online-room').click();
    const read=()=>a.evaluate(async code=>{const d=await import('/__audit/database.js');return (await d.get(d.ref(d.auditDatabase(),'rooms/'+code))).val();},code);
    await a.waitForFunction(async code=>{const d=await import('/__audit/database.js');return (await d.get(d.ref(d.auditDatabase(),'rooms/'+code))).val()?.status==='ready';},code,{timeout:30000});
-   return {a,b,read,code,close:async()=>{await ca.close();await cb.close();}};
+   if(options.admin)adminEligible.add(code);
+   return {a,b,read,code,wire,close:async()=>{await ca.close();await cb.close();}};
    }catch(e){await ca.close();await cb.close();throw e;}
   }});
  }
 
  }
-}catch(e){results.push({id:'execution',status:'FAIL',error:String(e.name||'Error')});}finally{for(const c of contexts)await c.close().catch(()=>{});await browser?.close().catch(()=>{});await Promise.allSettled(responseTasks);if(server)await new Promise(r=>server.close(r));await env?.cleanup();for(let i=1;!isolatedProbe&&i<=13;i++){const id='PB'+String(i).padStart(2,'0');if(!results.some(r=>r.id===id))results.push({id,status:'NOT_EXECUTABLE',reason:'execução interrompida'});}const code=violations.length||results.some(r=>r.status==='FAIL')?1:results.some(r=>r.status!=='PASS')?2:0;await writeFile(out+'/'+(isolatedProbe||'report')+'.json',JSON.stringify({phase:process.env.AUDIT_PHASE==='4'?4:process.env.AUDIT_PHASE==='3'?3:process.env.AUDIT_PHASE==='2'?2:process.env.AUDIT_FULL==='1'?3:1,exitCode:code,results,violations,expected,rulesHash,fingerprint,served:[...served.values()].map(m=>[...m]),browserEvents},null,2));process.exitCode=code;}
+}catch(e){results.push({id:'execution',status:'FAIL',error:String(e.name||'Error')});}finally{for(const c of contexts)await c.close().catch(()=>{});await browser?.close().catch(()=>{});await Promise.allSettled(responseTasks);if(server)await new Promise(r=>server.close(r));await env?.cleanup();for(let i=1;!isolatedProbe&&i<=13;i++){const id='PB'+String(i).padStart(2,'0');if(!results.some(r=>r.id===id))results.push({id,status:'NOT_EXECUTABLE',reason:'execução interrompida'});}const code=violations.length||results.some(r=>r.status==='FAIL')?1:results.some(r=>r.status!=='PASS')?2:0;await writeFile(out+'/'+(isolatedProbe||'report')+'.json',JSON.stringify({phase:process.env.AUDIT_PHASE==='6'?6:process.env.AUDIT_PHASE==='5'?5:process.env.AUDIT_PHASE==='4'?4:process.env.AUDIT_PHASE==='3'?3:process.env.AUDIT_PHASE==='2'?2:process.env.AUDIT_FULL==='1'?3:1,exitCode:code,results,violations,expected,rulesHash,fingerprint,served:[...served.values()].map(m=>[...m]),browserEvents},null,2));process.exitCode=code;}
