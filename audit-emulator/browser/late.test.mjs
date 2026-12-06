@@ -31,3 +31,18 @@ test('consolidador: 45 cenários, faltas explícitas, falhas e duplicatas não a
   assert.equal(check([...all,all[0]],1).duplicates.length,1);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+import {isObsoleteRoomRound} from '../../src/script/systems/onlineLobby.js';
+test('C6: rodada anterior é obsoleta; mesma rodada, nova rodada e primeira observação são aceitas',()=>{
+ assert.equal(isObsoleteRoomRound(1,0),true);
+ assert.equal(isObsoleteRoomRound(3,1),true);
+ assert.equal(isObsoleteRoomRound(1,undefined),true);
+ assert.equal(isObsoleteRoomRound(1,1),false);
+ assert.equal(isObsoleteRoomRound(1,2),false);
+ assert.equal(isObsoleteRoomRound(null,0),false);
+ assert.equal(isObsoleteRoomRound(0,0),false);
+});
+test('D4: mate do louco é sequência legal e termina 0-1',()=>{
+ let pos=createStartPosition();for(const uci of ['f2f3','e7e5','g2g4','d8h4']){assert.equal(boardOutcome(pos).over,false);const legal=legalMoves(pos).filter(m=>coord(m.from)+coord(m.to)===uci&&!m.promo&&!m.castle);assert.equal(legal.length,1,uci);pos=advance(pos,legal[0]);}
+ assert.deepEqual(boardOutcome(pos),{over:true,result:'0-1',reason:'checkmate'});
+});

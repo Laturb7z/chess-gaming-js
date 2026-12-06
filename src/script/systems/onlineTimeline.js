@@ -5,7 +5,7 @@ import { samePublishedState } from './onlinePublication.js';
 // Rev17 — ver onlineLobby.js para a explicação completa do mecanismo de fingerprint de build
 // (scripts/build-fingerprint.mjs). Este arquivo participa diretamente da compactação/expansão da
 // timeline usada pela publicação e pela reconciliação, por isso carrega seu próprio marcador.
-export const BUILD_FINGERPRINT = '76285124fd45ac0db65246630324d2fba7631d74949e8ba6d0a5e6a9deb1616e';
+export const BUILD_FINGERPRINT = '600a9edad4b5048b73ba7265defd8fc121f15a755f7d13923ebc6816980029f8';
 
 const histories = ['moveHistory', 'positionHistory'];
 

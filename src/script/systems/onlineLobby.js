@@ -14,7 +14,7 @@ import { decideReconciliation } from './onlineReconciliation.js';
 // abaixo permanece o marcador, o que é por si só uma informação diagnóstica válida ("build não
 // empacotado/sem fingerprint"). Nunca usado como mecanismo de autenticação ou proteção contra
 // clientes modificados — é só identificação, para diagnóstico de cache/versão divergente.
-export const BUILD_FINGERPRINT = '76285124fd45ac0db65246630324d2fba7631d74949e8ba6d0a5e6a9deb1616e';
+export const BUILD_FINGERPRINT = '600a9edad4b5048b73ba7265defd8fc121f15a755f7d13923ebc6816980029f8';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
@@ -311,6 +311,11 @@ function makePlayer(uid, name) {
 }
 
 // Gerencia o lobby, as salas e os eventos das partidas PvP online
+// Uma rodada confirmada não pode regredir dentro da mesma assinatura de sala.
+export function isObsoleteRoomRound(observedRound, incomingRound) {
+  return Number.isInteger(observedRound) && (incomingRound ?? 0) < observedRound;
+}
+
 export function setupOnlineLobby(callbacks = {}) {
   const {
     onReady = () => {}, onState = () => {}, onLeave = () => {}, onOpponentLeft = () => {}, onVoluntaryExit = () => {}, onOffer = () => {}, onOutcome = () => {}, onRematch = () => {}, onRound = () => {}, onReconnectPrompt = () => {}, onReconnectWaiting = () => {}, onReconnectFailed = () => {}, onReconnectDeclined = () => {}
@@ -1209,6 +1214,9 @@ export function setupOnlineLobby(callbacks = {}) {
           return;
         }
         
+        // Ignora a rodada antiga antes de qualquer efeito de presença, oferta, resultado ou UI.
+        if (isObsoleteRoomRound(observedRound, data.round)) return;
+
         const players = data.players || {};
         
         // Atualiza a cor atribuída ao jogador após a reconexão

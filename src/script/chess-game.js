@@ -5,7 +5,7 @@ import { expandOnlineTimeline } from './systems/onlineTimeline.js';
 // fingerprint de build (scripts/build-fingerprint.mjs). chess-game.js orquestra a aplicação de
 // estado/outcome/bloqueio de sincronização em torno da publicação online, por isso participa do
 // mesmo conjunto de módulos críticos identificados.
-export const BUILD_FINGERPRINT = '76285124fd45ac0db65246630324d2fba7631d74949e8ba6d0a5e6a9deb1616e';
+export const BUILD_FINGERPRINT = '600a9edad4b5048b73ba7265defd8fc121f15a755f7d13923ebc6816980029f8';
 
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";
 import { BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
