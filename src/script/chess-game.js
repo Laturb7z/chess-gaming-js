@@ -5,7 +5,7 @@ import { expandOnlineTimeline } from './systems/onlineTimeline.js';
 // fingerprint de build (scripts/build-fingerprint.mjs). chess-game.js orquestra a aplicação de
 // estado/outcome/bloqueio de sincronização em torno da publicação online, por isso participa do
 // mesmo conjunto de módulos críticos identificados.
-export const BUILD_FINGERPRINT = '728b48108cc7b3c0c694946ca2500dff66f66a665131204b6b721cfbb7466e1c';
+export const BUILD_FINGERPRINT = '76285124fd45ac0db65246630324d2fba7631d74949e8ba6d0a5e6a9deb1616e';
 
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";
 import { BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
@@ -381,7 +381,9 @@ document.addEventListener('DOMContentLoaded', function() {
     if (pendingOnlineClockContact && match.ply === 0 && match.turnStartedAt === 0) requestOnlineClockStart();
     
     if (clock.clockRunning && clock.remainingTime[clock.activePlayer] <= 0) {
-      void submitOnlineAction('timeout');
+      const context = onlinePublication.current();
+      if (context) context.timeout = clock.activePlayer;
+      else void submitOnlineAction('timeout');
     }
   }
   
@@ -535,6 +537,8 @@ document.addEventListener('DOMContentLoaded', function() {
     instrumentLog('reconciliation-blocked-ui', { kind, detail, side: onlineSide, ply: onlinePly });
     onlineSyncBlocked = true;
     onlineSyncBlockedKind = kind;
+    // O lance otimista pode ter parado o relógio ao alternar o turno local.
+    if (confirmedOnlineClock) syncAuthoritativeOnlineClock(confirmedOnlineClock);
     cancelDrag();
     selectedPiece = null;
     clearHighlightedSquares();
@@ -1055,6 +1059,9 @@ document.addEventListener('DOMContentLoaded', function() {
       analysisMode,
       officialFinalState,
       importedArchive,
+      confirmedPGN: gameMode === 'online' && !analysisMode &&
+        (onlinePublication.current() || onlineSyncBlocked || onlineMatchInvalidated) ?
+        (onlineReplaySnapshots.find(snapshot => snapshot.moveHistory?.length === Math.max(onlinePly, 0)) ?? { moveHistory: [] }) : null,
       playerNames: gameMode === 'online' ? onlinePlayerNames : null,
       gameResult,
       chessVariant,

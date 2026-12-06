@@ -14,7 +14,7 @@ import { decideReconciliation } from './onlineReconciliation.js';
 // abaixo permanece o marcador, o que é por si só uma informação diagnóstica válida ("build não
 // empacotado/sem fingerprint"). Nunca usado como mecanismo de autenticação ou proteção contra
 // clientes modificados — é só identificação, para diagnóstico de cache/versão divergente.
-export const BUILD_FINGERPRINT = '728b48108cc7b3c0c694946ca2500dff66f66a665131204b6b721cfbb7466e1c';
+export const BUILD_FINGERPRINT = '76285124fd45ac0db65246630324d2fba7631d74949e8ba6d0a5e6a9deb1616e';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
