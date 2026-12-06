@@ -3,7 +3,22 @@ import assert from 'node:assert/strict';import {readFile,mkdir,writeFile} from '
 const results=[],violations=[],expected=[],served=new Map(),responseTasks=[],browserEvents=[];let browser,server,env;const contexts=[];let abortScheduled=false,violated=false;function violation(item){violated=true;violations.push(item);if(!abortScheduled){abortScheduled=true;queueMicrotask(()=>browser?.close().catch(()=>{}));}}const out='artifacts';const isolatedProbe=process.env.AUDIT_PROBE||'';await mkdir(out,{recursive:true});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 async function check(id,fn){try{const evidence=await fn();results.push({id,status:'PASS',evidence});}catch(e){results.push({id,status:'FAIL',error:String(e.name||'Error')});throw e;}}
-async function context(probe=null,mode='normal'){const c=await browser.newContext({serviceWorkers:'block',permissions:['clipboard-read','clipboard-write']});contexts.push(c);await c.route('**/*',async r=>{if(violated)return r.abort();const url=r.request().url();if(mode==='missing'&&mapped.get(url)==='/__audit/app.js'){expected.push({kind:'missing-adapter'});return r.abort();}if(mapped.has(url)){const target=mapped.get(url);if(mode==='broken'&&target==='/__audit/app.js')return r.fulfill({status:200,contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-broken")'});if(target.endsWith('.css')){const css=await readFile('node_modules/@fortawesome/fontawesome-free/css/all.min.css','utf8');if(violated)return r.abort();return r.fulfill({contentType:'text/css',body:css.replaceAll('../webfonts/',origin+'/__vendor/@fortawesome/fontawesome-free/webfonts/')});}if(mode==='wrong-namespace'&&target==='/__audit/app.js')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`import {auditWrongNamespace} from ${JSON.stringify(origin+target)}; auditWrongNamespace(); export * from ${JSON.stringify(origin+target)};`});if(target.startsWith('/__audit/'))return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`export * from ${JSON.stringify(origin+target)};`});const body=await readFile('node_modules'+target.slice(9));if(violated)return r.abort();return r.fulfill({contentType:'text/javascript',body});}if(allowed(url))return r.continue();const item={kind:'http',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);await r.abort().catch(()=>{});});await c.routeWebSocket('**/*',ws=>{if(violated){ws.close();return;}const url=ws.url();if(allowed(url,true)){ws.connectToServer();return;}const item={kind:'ws',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);ws.close();});return c;}
+// Verifica a disponibilidade real do endpoint local, sem simular respostas do SDK.
+async function databaseAvailability(){
+ const {connect}=await import('node:net');
+ return new Promise(resolve=>{const socket=connect(9000,'127.0.0.1');
+  const finish=value=>{socket.destroy();resolve(value);};
+  socket.setTimeout(2000,()=>finish('timeout'));
+  socket.once('connect',()=>finish('available'));
+  socket.once('error',e=>finish(e.code==='ECONNREFUSED'?'refused':'error'));
+ });
+}
+const databaseChecks=[];
+async function context(probe=null,mode='normal'){const c=await browser.newContext({serviceWorkers:'block',permissions:['clipboard-read','clipboard-write']});contexts.push(c);await c.route('**/*',async r=>{if(violated)return r.abort();const url=r.request().url();if(mode==='missing'&&mapped.get(url)==='/__audit/app.js'){expected.push({kind:'missing-adapter'});return r.abort();}if(mapped.has(url)){const target=mapped.get(url);if(mode==='broken'&&target==='/__audit/app.js')return r.fulfill({status:200,contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-broken")'});if(target.endsWith('.css')){const css=await readFile('node_modules/@fortawesome/fontawesome-free/css/all.min.css','utf8');if(violated)return r.abort();return r.fulfill({contentType:'text/css',body:css.replaceAll('../webfonts/',origin+'/__vendor/@fortawesome/fontawesome-free/webfonts/')});}if(mode==='wrong-namespace'&&target==='/__audit/app.js')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`import {auditWrongNamespace} from ${JSON.stringify(origin+target)}; auditWrongNamespace(); export * from ${JSON.stringify(origin+target)};`});if(target==='/__audit/database.js'&&mode!=='raw-database-probe'){
+ const availability=await databaseAvailability();databaseChecks.push(availability);
+ if(violated)return r.abort();
+ if(availability!=='available')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-database-unavailable")'});
+ }if(target.startsWith('/__audit/'))return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`export * from ${JSON.stringify(origin+target)};`});const body=await readFile('node_modules'+target.slice(9));if(violated)return r.abort();return r.fulfill({contentType:'text/javascript',body});}if(allowed(url))return r.continue();const item={kind:'http',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);await r.abort().catch(()=>{});});await c.routeWebSocket('**/*',ws=>{if(violated){ws.close();return;}const url=ws.url();if(allowed(url,true)){ws.connectToServer();return;}const item={kind:'ws',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);ws.close();});return c;}
 async function page(c){const p=await c.newPage();const modules=new Map();served.set(p,modules);p.on('console',m=>browserEvents.push({type:m.type()}));p.on('pageerror',()=>browserEvents.push({type:'pageerror'}));p.on('response',r=>{const task=(async()=>{try{const u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/src/')&&u.pathname.endsWith('.js')){const actual=hash(await r.body());const original=hash(await readFile('../..'+u.pathname));modules.set(u.pathname,{actual,original});if(actual!==original)violation({kind:'integrity',path:u.pathname});}}catch{violation({kind:'response-integrity'});}})();responseTasks.push(task);});await p.goto(origin,{waitUntil:'load'});return p;}
 async function openLobby(p){await p.locator('input[name="game-mode"][value="online"]').check();}
 async function room(p){return p.evaluate(async()=>{const d=await import('/__audit/database.js');const a=await import('/__audit/auth.js');return {uid:a.auditAuth()?.currentUser?.uid,ready:!!d.auditDatabase()};});}
@@ -23,8 +38,30 @@ try{
  if(isolatedProbe!=='PB06')env=await initializeTestEnvironment({projectId:project,database:{host:'127.0.0.1',port:9000,rules}});
  server=await startServer();browser=await chromium.launch({headless:true,args:['--disable-background-networking']});
  if(isolatedProbe){
+ if(isolatedProbe==='PB06'){
+ await check('PB06',async()=>{
+  assert.equal(await databaseAvailability(),'refused');
+  const raw=await context(null,'raw-database-probe');let natural;
+  try{
+   const p=await page(raw);await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();
+   await p.waitForFunction(async()=>{const a=await import('/__audit/auth.js');const d=await import('/__audit/database.js');return !!a.auditAuth()?.currentUser&&!!d.auditDatabase();},null,{timeout:15000});
+   const observation=await p.evaluate(async()=>{const d=await import('/__audit/database.js');const values=[];const off=d.onValue(d.ref(d.auditDatabase(),'.info/connected'),s=>values.push(s.val()));await new Promise(r=>setTimeout(r,5000));off();return {values,roomCode:document.querySelector('#online-room-code').value,busy:document.querySelector('#create-online-room').disabled,explicitFailure:document.querySelector('#online-room-status').textContent.startsWith('Não foi possível criar:')};});
+   assert(observation.values.length>0&&observation.values.every(v=>v===false));assert.equal(observation.roomCode,'');assert(observation.busy||observation.explicitFailure);
+   natural={authenticated:true,connectionValues:observation.values,roomCreated:false,busy:observation.busy,explicitFailure:observation.explicitFailure};
+  }finally{await raw.close();}
+  const guarded=await context();try{
+   const p=await page(guarded);let createError=false;p.on('console',m=>{if(m.type()==='error'&&m.text().startsWith('[PvP] Criar sala:'))createError=true;});
+   const before=databaseChecks.length;await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();
+   await p.waitForFunction(()=>document.querySelector('#online-room-status').textContent.includes('audit-database-unavailable'),null,{timeout:15000});
+   assert(createError);assert.equal(await p.locator('#online-room-code').inputValue(),'');assert(await p.locator('#create-online-room').isEnabled());assert.deepEqual(databaseChecks.slice(before),['refused']);assert.equal(await databaseAvailability(),'refused');assert.deepEqual(violations,[]);
+   return {absent:true,explicitFailure:true,failureSource:'audit-adapter-availability-guard',natural,guardRejected:true,positiveControl:'PB09/PB11'};
+  }finally{await guarded.close();}
+ });
+ }else{
  await check(isolatedProbe,async()=>{const port=isolatedProbe==='PB05'?9099:9000;const {connect}=await import('node:net');const absent=await new Promise(resolve=>{const socket=connect(port,'127.0.0.1');socket.once('connect',()=>{socket.destroy();resolve(false);});socket.once('error',e=>resolve(e.code==='ECONNREFUSED'));});assert(absent);const c=await context();const p=await page(c);await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();try{await p.waitForFunction(()=>document.querySelector('#online-room-status').textContent.startsWith('Não foi possível criar:'),null,{timeout:25000});}catch(e){if(e.name!=='TimeoutError')throw e;assert.equal(await p.locator('#online-room-code').inputValue(),'');return {absent:true,explicitFailure:false};}assert.equal(await p.locator('#online-room-code').inputValue(),'');return {absent:true,explicitFailure:true};});
  if(!results[0].evidence.explicitFailure)results[0].status='INCONCLUSIVE';
+ }
+
  }else{
  // Controles de importação são isolados; tentativas esperadas não autorizam tráfego.
  await check('PB01',()=>negativeImport('missing'));

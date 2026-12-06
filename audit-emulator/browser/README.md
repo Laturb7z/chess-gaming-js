@@ -27,3 +27,6 @@ F4: falha interrompe a sequência principal intencionalmente; os PBs não alcan�
 ### PB07 — revisão do controle negativo
 
 O adaptador App recebe uma configuração local com namespace incorreto somente no contexto negativo. O guard valida a configuração antes de chamar o SDK. O preflight aciona a criação real de sala e exige erro específico, ausência de código, zero apps/instâncias Auth/Database e zero requisições HTTP aos emuladores nesse contexto. PB09/PB11 são os controles positivos posteriores. Trata-se de rejeição pela infraestrutura, não de uma alegação de rejeição pelo servidor Firebase. A execução Chromium continua necessária.
+
+### PB06 — indisponibilidade real do Database
+O adaptador de importação verifica a porta local 9000 por TCP antes de entregar o módulo Database. Indisponibilidade gera erro explícito de infraestrutura, não uma resposta fabricada do SDK. PB06 observa primeiro o SDK sem essa guarda, com Auth real, conexão falsa e nenhuma sala confirmada; depois verifica a rejeição explícita pela guarda em contexto independente. Uma operação pendente no primeiro controle não equivale a erro explícito nativo. PB09/PB11 são controles positivos com o emulador disponível. A guarda não garante disponibilidade futura nem substitui a validação das regras.
