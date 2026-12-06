@@ -24,3 +24,5 @@ export function auditArmRead(path){if(gate)throw Error('gate ativo');gate={path,
 export function auditReadStatus(){return gate?{arrived:gate.arrived,released:gate.released}:null;}
 export function auditReleaseRead(){if(!gate?.arrived)throw Error('leitura não chegou');gate.released=true;gate.resolve();}
 export async function get(ref){const g=gate;const snapshot=await realGet(ref);if(g&&gate===g&&!g.arrived&&new URL(ref.toString()).pathname===g.path){g.arrived=true;await new Promise(resolve=>{g.resolve=resolve;});gate=null;}return snapshot;}
+
+export function auditOffsetStatus(){const entries=[...offsets].filter(e=>e.last);return {ready:entries.length>0,real:entries.at(-1)?.last.val()??null,injected:injectedOffset};}
