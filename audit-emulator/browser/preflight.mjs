@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';import {readFile,mkdir,writeFile} from '
 const results=[],violations=[],expected=[],served=new Map(),responseTasks=[],browserEvents=[];let browser,server,env;const contexts=[];let abortScheduled=false,violated=false;function violation(item){violated=true;violations.push(item);if(!abortScheduled){abortScheduled=true;queueMicrotask(()=>browser?.close().catch(()=>{}));}}const out='artifacts';const isolatedProbe=process.env.AUDIT_PROBE||'';await mkdir(out,{recursive:true});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 async function check(id,fn){try{const evidence=await fn();results.push({id,status:'PASS',evidence});}catch(e){results.push({id,status:'FAIL',error:String(e.name||'Error')});throw e;}}
+// Não exporta mensagens arbitrárias do navegador, URLs, tokens ou dados de autenticação.
+function safeError(e){const message=String(e.message||'');const known=['Auth não inicializado','Database não inicializado','conexão falsa não observada','código de sala inesperado','operação nem pendente nem rejeitada','console sem erro de criação','botão não liberado'];if(known.includes(message))return message;if(/timeout/i.test(message))return 'timeout';if(/import|module/i.test(message))return 'module/import error';if(/execution context|evaluate/i.test(message))return 'browser evaluation error';if(e.name==='AssertionError')return 'assertion failed';return 'unexpected error';}
 // Verifica a disponibilidade real do endpoint local, sem simular respostas do SDK.
 async function databaseAvailability(){
  const {connect}=await import('node:net');
@@ -39,24 +41,40 @@ try{
  server=await startServer();browser=await chromium.launch({headless:true,args:['--disable-background-networking']});
  if(isolatedProbe){
  if(isolatedProbe==='PB06'){
- await check('PB06',async()=>{
-  assert.equal(await databaseAvailability(),'refused');
-  const raw=await context(null,'raw-database-probe');let natural;
+ // Mantém evidências parciais mesmo quando uma das duas observações falha.
+ const evidence={natural:{},guard:{},stages:[]};
+ const stage=async(name,fn)=>{try{const value=await fn();evidence.stages.push({name,status:'PASS'});return value;}catch(e){evidence.stages.push({name,status:'FAIL',errorName:String(e.name||'Error'),errorMessage:safeError(e)});throw e;}};
+ const errors=[];
+ try{
+  await stage('initial-port-refused',async()=>assert.equal(await databaseAvailability(),'refused'));
+  const raw=await context(null,'raw-database-probe');
   try{
-   const p=await page(raw);await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();
-   await p.waitForFunction(async()=>{const a=await import('/__audit/auth.js');const d=await import('/__audit/database.js');return !!a.auditAuth()?.currentUser&&!!d.auditDatabase();},null,{timeout:15000});
-   const observation=await p.evaluate(async()=>{const d=await import('/__audit/database.js');const values=[];const off=d.onValue(d.ref(d.auditDatabase(),'.info/connected'),s=>values.push(s.val()));await new Promise(r=>setTimeout(r,5000));off();return {values,roomCode:document.querySelector('#online-room-code').value,busy:document.querySelector('#create-online-room').disabled,explicitFailure:document.querySelector('#online-room-status').textContent.startsWith('Não foi possível criar:')};});
-   assert(observation.values.length>0&&observation.values.every(v=>v===false));assert.equal(observation.roomCode,'');assert(observation.busy||observation.explicitFailure);
-   natural={authenticated:true,connectionValues:observation.values,roomCreated:false,busy:observation.busy,explicitFailure:observation.explicitFailure};
+   const p=await stage('natural-load',()=>page(raw));
+   await stage('natural-create',async()=>{await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();});
+   // Usa evaluate com prazo explícito, sem depender de import() relativo no polling do Playwright.
+   const observation=await stage('natural-observe',()=>p.evaluate(async()=>{
+    const a=await import(location.origin+'/__audit/auth.js');const d=await import(location.origin+'/__audit/database.js');
+    const deadline=Date.now()+15000;while((!a.auditAuth()?.currentUser||!d.auditDatabase())&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
+    const authenticated=!!a.auditAuth()?.currentUser, databaseInitialized=!!d.auditDatabase(),values=[];
+    if(databaseInitialized){const off=d.onValue(d.ref(d.auditDatabase(),'.info/connected'),s=>values.push(s.val()));try{await new Promise(r=>setTimeout(r,5000));}finally{off();}}
+    return {authenticated,databaseInitialized,values,roomCreated:!!document.querySelector('#online-room-code').value,busy:document.querySelector('#create-online-room').disabled,explicitFailure:document.querySelector('#online-room-status').textContent.startsWith('Não foi possível criar:')};
+   }));
+   evidence.natural=observation;
+   await stage('natural-assert',async()=>{assert(observation.authenticated,'Auth não inicializado');assert(observation.databaseInitialized,'Database não inicializado');assert(observation.values.length>0&&observation.values.every(v=>v===false),'conexão falsa não observada');assert(!observation.roomCreated,'código de sala inesperado');assert(observation.busy||observation.explicitFailure,'operação nem pendente nem rejeitada');});
   }finally{await raw.close();}
+ }catch(e){errors.push('natural');}
+ try{
   const guarded=await context();try{
-   const p=await page(guarded);let createError=false;p.on('console',m=>{if(m.type()==='error'&&m.text().startsWith('[PvP] Criar sala:'))createError=true;});
-   const before=databaseChecks.length;await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();
-   await p.waitForFunction(()=>document.querySelector('#online-room-status').textContent.includes('audit-database-unavailable'),null,{timeout:15000});
-   assert(createError);assert.equal(await p.locator('#online-room-code').inputValue(),'');assert(await p.locator('#create-online-room').isEnabled());assert.deepEqual(databaseChecks.slice(before),['refused']);assert.equal(await databaseAvailability(),'refused');assert.deepEqual(violations,[]);
-   return {absent:true,explicitFailure:true,failureSource:'audit-adapter-availability-guard',natural,guardRejected:true,positiveControl:'PB09/PB11'};
+   const p=await stage('guard-load',()=>page(guarded));let createError=false;p.on('console',m=>{if(m.type()==='error'&&m.text().startsWith('[PvP] Criar sala:'))createError=true;});
+   const before=databaseChecks.length;
+   await stage('guard-create',async()=>{await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();});
+   await stage('guard-observe',async()=>{await p.waitForFunction(()=>document.querySelector('#online-room-status').textContent.includes('audit-database-unavailable'),null,{timeout:15000});await p.locator('#create-online-room').waitFor({state:'visible'});});
+   evidence.guard={createError,roomCreated:!!(await p.locator('#online-room-code').inputValue()),enabled:await p.locator('#create-online-room').isEnabled(),checks:databaseChecks.slice(before),availability:await databaseAvailability()};
+   await stage('guard-assert',async()=>{assert(evidence.guard.createError,'console sem erro de criação');assert(!evidence.guard.roomCreated,'código de sala inesperado');assert(evidence.guard.enabled,'botão não liberado');assert.deepEqual(evidence.guard.checks,['refused']);assert.equal(evidence.guard.availability,'refused');assert.deepEqual(violations,[]);});
   }finally{await guarded.close();}
- });
+ }catch(e){errors.push('guard');}
+ results.push({id:'PB06',status:errors.length?'FAIL':'PASS',evidence:{...evidence,errors,failureSource:'audit-adapter-availability-guard',positiveControl:'PB09/PB11'}});
+
  }else{
  await check(isolatedProbe,async()=>{const port=isolatedProbe==='PB05'?9099:9000;const {connect}=await import('node:net');const absent=await new Promise(resolve=>{const socket=connect(port,'127.0.0.1');socket.once('connect',()=>{socket.destroy();resolve(false);});socket.once('error',e=>resolve(e.code==='ECONNREFUSED'));});assert(absent);const c=await context();const p=await page(c);await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();try{await p.waitForFunction(()=>document.querySelector('#online-room-status').textContent.startsWith('Não foi possível criar:'),null,{timeout:25000});}catch(e){if(e.name!=='TimeoutError')throw e;assert.equal(await p.locator('#online-room-code').inputValue(),'');return {absent:true,explicitFailure:false};}assert.equal(await p.locator('#online-room-code').inputValue(),'');return {absent:true,explicitFailure:true};});
  if(!results[0].evidence.explicitFailure)results[0].status='INCONCLUSIVE';

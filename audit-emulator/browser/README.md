@@ -30,3 +30,6 @@ O adaptador App recebe uma configuração local com namespace incorreto somente 
 
 ### PB06 — indisponibilidade real do Database
 O adaptador de importação verifica a porta local 9000 por TCP antes de entregar o módulo Database. Indisponibilidade gera erro explícito de infraestrutura, não uma resposta fabricada do SDK. PB06 observa primeiro o SDK sem essa guarda, com Auth real, conexão falsa e nenhuma sala confirmada; depois verifica a rejeição explícita pela guarda em contexto independente. Uma operação pendente no primeiro controle não equivale a erro explícito nativo. PB09/PB11 são controles positivos com o emulador disponível. A guarda não garante disponibilidade futura nem substitui a validação das regras.
+
+### PB06-Fix2
+Os controles natural e guardado são executados separadamente, mesmo se o primeiro falhar. O relatório mantém etapas, observações parciais e categorias de erro sanitizadas. O polling de inicialização usa importações absolutas e prazo explícito dentro de evaluate. Os critérios anteriores permanecem obrigatórios; não há aprovação automática. A causa exata da execução #3 não foi demonstrada.
