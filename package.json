@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:quick && npm run test:extended",
-    "test:quick": "node tests/modules.mjs && node --test tests/regression.mjs && npm run test:security",
-    "test:security": "node tests/publication-gate.mjs && node tests/authoritative-clock.mjs && node tests/timeout-rules.mjs",
+    "test:quick": "node tests/modules.mjs && node --test tests/regression.mjs && npm run test:security && node tests/online-timeline.mjs && node tests/position-key.mjs && node tests/initial-clock-rebase.mjs && node tests/retry-margin.mjs",
+    "test:security": "node tests/publication-gate.mjs && node tests/authoritative-clock.mjs && node tests/timeout-rules.mjs && node tests/premove-publication-regression.mjs && node tests/online-reconciliation.mjs",
     "test:extended": "node tests/perft.mjs && node tests/validate.mjs",
     "test:modules": "node tests/modules.mjs",
     "test:emulator": "npm --prefix audit-emulator run audit"

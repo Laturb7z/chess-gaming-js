@@ -1,14 +1,115 @@
 // Code Made By Laturb7z | Vitor Almeida
 
-import { runPublicationTransaction } from './onlinePublication.js';
+import { runPublicationTransaction, samePublishedState, canRebaseInitialClock } from './onlinePublication.js';
+import { appendCompactOnlineTimeline, expandOnlineTimeline } from './onlineTimeline.js';
 import { firebaseConfig } from './firebaseConfig.js';
+import { decideReconciliation } from './onlineReconciliation.js';
+
+// Rev17 — identificação do build efetivamente carregado (ver Proposta 1 da revisão
+// arquitetural). O marcador abaixo é substituído pelo SHA-256 real durante o empacotamento
+// (scripts/build-fingerprint.mjs), calculado sobre uma representação canônica deste arquivo e
+// dos demais módulos críticos (onlinePublication.js, onlineTimeline.js, chess-game.js,
+// drawRules.js) COM o marcador ainda presente — nunca sobre o próprio hash já inserido, o que
+// evitaria qualquer dependência circular. Enquanto o pacote não passar pelo script, o valor
+// abaixo permanece o marcador, o que é por si só uma informação diagnóstica válida ("build não
+// empacotado/sem fingerprint"). Nunca usado como mecanismo de autenticação ou proteção contra
+// clientes modificados — é só identificação, para diagnóstico de cache/versão divergente.
+export const BUILD_FINGERPRINT = '728b48108cc7b3c0c694946ca2500dff66f66a665131204b6b721cfbb7466e1c';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
 let servicesPromise = null;
 let serverTimeOffset = 0;
+let offsetUpdatedAt = null;
+let activePublicationCount = 0;
 const PUBLICATION_TIME_MARGIN = 1500;
+const PUBLICATION_RETRY_MARGINS = [2250, 2750];
 export const serverNow = () => Date.now() + serverTimeOffset;
+
+// Rev17 — rastreamento de .info/connected, só para fins diagnósticos/auxiliares. Reaproveita o
+// MESMO listener que já existe em startPresence() (não abre uma segunda assinatura): aqui só
+// guardamos o último valor conhecido e uma geração que muda a cada transição. Nunca usado como
+// prova de atualidade de uma leitura — ver decideReconciliation()/onlineReconciliation.js e a
+// ressalva explícita da revisão arquitetural: "a conexão permanecer ativa antes e depois de
+// get() não demonstra, por si só, que o snapshot retornado foi obtido diretamente do servidor".
+let lastKnownConnected = null;
+let connectionGeneration = 0;
+function noteConnectionState(connected) {
+  if (connected === lastKnownConnected) return;
+  lastKnownConnected = connected;
+  connectionGeneration++;
+}
+const isConnectedNow = () => lastKnownConnected;
+const getConnectionGeneration = () => connectionGeneration;
+
+// ============================================================================================
+// INSTRUMENTAÇÃO TEMPORÁRIA — investigação da rejeição de lance próprio sob premove rápido.
+// Objetivo único: coletar dados reais para confirmar (ou descartar) a hipótese da margem de
+// tempo da publicação com margens experimentais nas recuperações, sem alterar as regras.
+// Não adiciona atraso nem altera as regras de segurança do servidor. Remover (ou apenas deixar PUBLICATION_INSTRUMENTATION = false)
+// antes de qualquer release de produção; não deve ir para a v1.1.1 definitiva.
+// ============================================================================================
+const PUBLICATION_INSTRUMENTATION = true;
+let publicationInstrumentationSeq = 0;
+
+// Fingerprint curto e estável do conjunto de peças de um estado — não é (e não substitui) a
+// chave de repetição de posição usada pela lógica de xadrez; serve só para comparar, no log,
+// se a posição local e a posição que o servidor tinha no momento da tentativa batem ou não.
+function instrumentPositionFingerprint(state) {
+  if (!state || !Array.isArray(state.pieces)) return null;
+  const summary = state.pieces
+    .map(p => `${p.row ?? p.r},${p.col ?? p.c},${p.type ?? p.piece ?? ''},${p.color ?? ''}`)
+    .sort()
+    .join('|');
+  let hash = 0;
+  for (let i = 0; i < summary.length; i++) {
+    hash = (hash * 31 + summary.charCodeAt(i)) | 0;
+  }
+  return `${state.pieces.length}:${hash}`;
+}
+
+const publicationDiagnosticBuffer = [];
+const PUBLICATION_DIAGNOSTIC_LIMIT = 3000;
+
+export function instrumentLog(event, data) {
+  if (!PUBLICATION_INSTRUMENTATION) return;
+  try {
+    const entry = JSON.stringify({ event, timestamp: Date.now(), ...data });
+    publicationDiagnosticBuffer.push(entry);
+    if (publicationDiagnosticBuffer.length > PUBLICATION_DIAGNOSTIC_LIMIT) publicationDiagnosticBuffer.shift();
+    if (/error|blocked|invalidate|retry/.test(event)) console.debug(`[PvP][INSTRUMENT] ${entry}`);
+  } catch {
+    // Instrumentação nunca deve derrubar o fluxo real por conta própria.
+  }
+}
+
+export function exportPublicationDiagnostics() {
+  if (!PUBLICATION_INSTRUMENTATION) return;
+  const blob = new Blob([`[${publicationDiagnosticBuffer.join(',\n')}]`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `pvp-diagnostico-${Date.now()}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export async function copyPublicationDiagnostics() {
+  const text = `[${publicationDiagnosticBuffer.join(',\n')}]`;
+  try { await navigator.clipboard.writeText(text); return; } catch { /* SPCK */ }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.readOnly = true;
+  field.style.cssText = 'position:fixed;inset:10%;width:80%;height:80%;z-index:2147483647';
+  document.body.appendChild(field);
+  field.focus(); field.select();
+  try { if (document.execCommand('copy')) field.remove(); } catch { /* seleção manual */ }
+  field.addEventListener('blur', () => field.remove(), { once: true });
+}
+
+export const publicationDiagnosticsEnabled = PUBLICATION_INSTRUMENTATION;
 
 const sessionId = crypto.randomUUID();
 const WAITING_ROOM_TIMEOUT = 5 * 60 * 1000;
@@ -56,13 +157,27 @@ async function services() {
       db.onValue(
         offsetRef,
         snapshot => {
+          const previousOffset = serverTimeOffset;
           serverTimeOffset = Number(snapshot.val()) || 0;
+          offsetUpdatedAt = performance.now();
+          instrumentLog('offset-update', { previousOffset, serverTimeOffset });
           resolve();
         },
         reject
       );
     });
-    
+
+    // Rev17 — reflete as constantes REAIS usadas pelo cálculo (nunca uma descrição independente
+    // delas) e o fingerprint do build deste módulo, para permitir detectar, só a partir dos
+    // próprios diagnósticos, um cache desatualizado ou uma combinação de módulos de builds
+    // diferentes (ver Proposta 1 da revisão arquitetural da Rev17).
+    instrumentLog('diagnostic-init', {
+      buildFingerprint: BUILD_FINGERPRINT,
+      publicationTimeMargin: PUBLICATION_TIME_MARGIN,
+      publicationRetryMargins: PUBLICATION_RETRY_MARGINS,
+      maxPublicationAttempts: 1 + PUBLICATION_RETRY_MARGINS.length
+    });
+
     return {
       auth,
       db,
@@ -282,6 +397,8 @@ export function setupOnlineLobby(callbacks = {}) {
     presenceUnsubscribe = svc.db.onValue(
       connection,
       async snapshot => {
+          noteConnectionState(Boolean(snapshot.val()));
+          instrumentLog('connection-state', { roomCode: code, connected: Boolean(snapshot.val()), connectionGeneration });
           if (
             !snapshot.val() ||
             generation !== presenceGeneration ||
@@ -626,7 +743,16 @@ export function setupOnlineLobby(callbacks = {}) {
     return result.committed;
   }
   
-  async function publishState(state, publishingRound, isCurrent) {
+  // Rev17 — `detail`, quando informado pelo chamador (um objeto mutável, ex.: {}), é preenchido
+  // com { cause, initial, nextPly, proposedState } antes do retorno, sem alterar em nada o valor
+  // de retorno em si (continua sendo só a string de classificação — 'committed'/'rejected'/
+  // 'uncertain'/'obsolete' —, preservando toda a API já existente e todo código que já compara
+  // esse retorno literalmente). Serve só para permitir, sem reestruturar a API, que a
+  // reconciliação pós-esgotamento (reconcilePublication, mais abaixo) saiba exatamente POR QUE a
+  // última tentativa foi rejeitada — uma rejeição definitiva do servidor (permission_denied) não é
+  // tratada da mesma forma que um aborto por um guard estrutural (round mudou, não é mais a vez
+  // deste lado, etc.): só a primeira é candidata a recuperação não destrutiva.
+  async function publishState(state, publishingRound, isCurrent, origin = 'desconhecida', detail = null) {
     if (!room || !ownSide || !activeServices || !Number.isInteger(publishingRound) || !isCurrent()) return 'obsolete';
     const svc = activeServices;
     const code = room;
@@ -634,76 +760,189 @@ export function setupOnlineLobby(callbacks = {}) {
     const uid = svc.authentication.currentUser.uid;
     const path = svc.db.ref(svc.database, `rooms/${code}`);
     const currentOperation = () => isCurrent() && room === code && ownSide === side && activeServices === svc;
+    const readStarted = performance.now();
     const initial = (await svc.db.get(path)).val();
+    const initialReadMs = performance.now() - readStarted;
     if (!currentOperation()) return 'obsolete';
-    
+
     if ((initial?.round || 0) !== publishingRound || !initial || initial.outcome || initial.status !== 'ready' ||
-      !isOwnPlayer(initial.players?.[side], uid)) return 'rejected';
-    
+      !isOwnPlayer(initial.players?.[side], uid)) {
+      if (detail) Object.assign(detail, { cause: 'estado-inicial-invalido', initial, nextPly: state.moveHistory?.length ?? 0, proposedState: state });
+      return 'rejected';
+    }
+
     const nextPly = state.moveHistory?.length ?? 0;
-    
+    const lastMove = state.moveHistory?.at(-1);
+    const move = lastMove?.san || lastMove?.notation || null;
+    let hadRejection = false;
+
+    // --- instrumentação temporária: ver bloco PUBLICATION_INSTRUMENTATION no topo do arquivo ---
+    const pubId = PUBLICATION_INSTRUMENTATION ? `pub-${++publicationInstrumentationSeq}` : null;
+    const pubStartedAt = PUBLICATION_INSTRUMENTATION ? Date.now() : 0;
+    let attemptCount = 0;
+    let transactionCount = 0;
+    let lastCallbackAt = null;
+    activePublicationCount++;
+    try {
+    instrumentLog('publish-start', {
+      pubId, roomCode: code, side, origin, move,
+      round: publishingRound, nextPly, localTurn: state.currentPlayer,
+      localPositionKey: instrumentPositionFingerprint(state),
+      previousPublicationState: initial?.match ? {
+        ply: initial.match.ply, turn: initial.match.turn,
+        turnStartedAt: initial.match.turnStartedAt,
+        budgetWhite: initial.match.budgetWhite, budgetBlack: initial.match.budgetBlack
+      } : null,
+      startedAt: pubStartedAt, initialReadMs, activePublicationCount
+    });
+    // --- fim da instrumentação deste trecho ---
+
     let firstAttempt = true;
-    const result = await runPublicationTransaction(
+    let permissionRejected = false;
+    let initialMismatch = false;
+    // Rev17 — qual guard estrutural abortou a ÚLTIMA tentativa, quando foi esse o caso (nenhuma
+    // exceção lançada, só a aplicação decidindo não propor nada). Reiniciado a cada tentativa;
+    // nunca confundido com permissionRejected (rejeição definitiva do SERVIDOR) nem com
+    // initialMismatch (que já tem tratamento de retry/rebase próprio). Ver reconcilePublication().
+    let lastGuardReason = null;
+    let publicationMargin = PUBLICATION_TIME_MARGIN;
+    let lastTiming = null;
+    let lastProposalAt = null;
+    const publishAttempt = () => {
+      transactionCount++;
+      let callbackCount = 0;
+      return runPublicationTransaction(
       update => svc.db.runTransaction(path, current => {
-        const base = firstAttempt && current === null ? initial : current;
+        attemptCount += 1;
+        callbackCount++;
+        const callbackAt = performance.now();
+        instrumentLog('publish-callback', { pubId, attemptCount, transactionCount, callbackCount,
+          cacheNull: current === null, intervalMs: lastCallbackAt === null ? null : callbackAt - lastCallbackAt });
+        lastCallbackAt = callbackAt;
+        const staleClockStart = canRebaseInitialClock(current, initial, nextPly, firstAttempt);
+        if (staleClockStart) instrumentLog('publish-clock-rebase', {
+          pubId, attemptCount, cachedAnchor: current.match.turnStartedAt,
+          initialAnchor: initial.match.turnStartedAt
+        });
+        const base = firstAttempt && (current === null || staleClockStart) ? initial : current;
         firstAttempt = false;
         return update(base);
       }, { applyLocally: false }), current => {
-        
+        lastGuardReason = null;
+
         if (room !== code || ownSide !== side || current.status !== 'ready' ||
           current.outcome || (current.round || 0) !== publishingRound ||
-          !isOwnPlayer(current.players?.[side], uid)) return;
-        
+          !isOwnPlayer(current.players?.[side], uid)) {
+          lastGuardReason = 'sala-jogador-round-outcome';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'sala/jogador/round/outcome' });
+          return;
+        }
+
         const previous = current.match;
-        
+        const compareStarted = performance.now();
+        const matchesInitial = samePublishedState(previous, initial.match) && samePublishedState(current.timeControl, initial.timeControl);
+        const compareMs = performance.now() - compareStarted;
+        if (!matchesInitial) {
+          initialMismatch = true;
+          lastGuardReason = 'estado-inicial';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'estado-inicial', compareMs, cachedAnchor: previous?.turnStartedAt, initialAnchor: initial.match?.turnStartedAt, differingFields: Object.keys({...previous, ...initial.match}).filter(key => !samePublishedState(previous?.[key], initial.match?.[key])) });
+          return;
+        }
+
         if (previous && (
             previous.state?.gameOver ||
             previous.round !== publishingRound ||
             nextPly !== previous.ply + 1 ||
             previous.turn !== side
-          )) return;
-        
-        if (!previous && (side !== 'white' || nextPly !== 0)) return;
-        if (previous && !(previous.turnStartedAt > 0)) return;
-        
-        if (state.currentPlayer !== (nextPly % 2 === 0 ? 'white' : 'black')) return;
-        
-        const timeline = Array.isArray(previous?.timeline) ?
-          previous.timeline.slice() : [];
-        
-        if (previous?.state && !timeline.some(item => item.ply === previous.ply)) {
-          timeline.push({
-            ply: previous.ply,
-            state: previous.state
+          )) {
+          lastGuardReason = 'sequencia-ply-turno';
+          instrumentLog('publish-attempt-blocked', {
+            pubId, attemptCount, guard: 'sequencia-ply-turno',
+            remoteRound: previous.round, remotePly: previous.ply, remoteTurn: previous.turn,
+            expectedNextPly: nextPly
           });
+          return;
         }
-        
-        timeline.push({
-          ply: nextPly,
-          state
-        });
-        
+
+        if (!previous && (side !== 'white' || nextPly !== 0)) {
+          lastGuardReason = 'primeiro-lance-invalido';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'primeiro-lance-invalido' });
+          return;
+        }
+        if (previous && !(previous.turnStartedAt > 0)) {
+          lastGuardReason = 'relogio-nao-iniciado';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'relogio-nao-iniciado' });
+          return;
+        }
+
+        if (state.currentPlayer !== (nextPly % 2 === 0 ? 'white' : 'black')) {
+          lastGuardReason = 'currentPlayer-paridade-ply';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'currentPlayer-paridade-ply' });
+          return;
+        }
+
+        const compactTimeline = appendCompactOnlineTimeline(previous?.timeline, previous?.state, previous?.ply, state, nextPly);
+        if (!compactTimeline) {
+          lastGuardReason = 'compactacao-falhou';
+          return;
+        }
+
         // Âncora temporal e orçamentos do novo modelo de timeout (Etapa 2). Nunca grava um prazo
         // futuro: apenas o instante (resolvido pelo servidor) em que o novo lance passou a valer e o
         // orçamento já confirmado de cada lado. O lado que acabou de mover tem seu orçamento recalculado
         // a partir do tempo decorrido desde a âncora anterior (estimativa local, apenas de referência —
         // a regra do Firebase admite apenas desconto adicional de até 3000 ms contra o `now` real do servidor); o
         // lado que não moveu permanece com o orçamento inalterado.
+        // Mede o volume antes de capturar a estimativa temporal usada na escrita.
+        let payloadMetrics = null;
+        if (PUBLICATION_INSTRUMENTATION) {
+          try {
+            const measureStarted = performance.now();
+            const encoder = new TextEncoder();
+            const bytes = value => encoder.encode(JSON.stringify(value)).byteLength;
+            payloadMetrics = { timelineEntries: compactTimeline.length, timelineBytes: bytes(compactTimeline),
+              historyMetrics: Object.fromEntries(['moveHistory', 'positionHistory'].map(key => [key, {
+                currentBytes: bytes(state[key] ?? null),
+                storedTimelineBytes: compactTimeline.reduce((sum, item) => sum + bytes(item.historyDeltas?.[key] ?? item.state?.[key] ?? null), 0),
+                compactedEntries: compactTimeline.filter(item => item.historyDeltas?.[key]).length
+              }])),
+              stateBytes: bytes(state), previousRoomBytes: bytes(current),
+              proposedRoomBytes: bytes({ ...current, match: { ...previous, state, timeline: compactTimeline } }),
+              serializationMs: performance.now() - measureStarted };
+          } catch { /* diagnóstico opcional */ }
+        }
         const incrementTime = current.timeControl?.incrementTime || 0;
         const initialBudget = current.timeControl?.initialTime;
         const mover = previous ? previous.turn : null;
         let budgetWhite, budgetBlack;
+        let instrumentTiming = null;
         if (!previous) {
           budgetWhite = initialBudget;
           budgetBlack = initialBudget;
         } else {
-          const elapsed = Math.max(0, serverNow() + PUBLICATION_TIME_MARGIN - Number(previous.turnStartedAt));
+          const nowEstimate = serverNow();
+          const elapsed = Math.max(0, nowEstimate + publicationMargin - Number(previous.turnStartedAt));
           const moverPreviousBudget = mover === 'white' ? previous.budgetWhite : previous.budgetBlack;
           const moverBudget = Math.max(0, (Number(moverPreviousBudget) || 0) - elapsed + incrementTime);
           budgetWhite = mover === 'white' ? moverBudget : previous.budgetWhite;
           budgetBlack = mover === 'black' ? moverBudget : previous.budgetBlack;
+          instrumentTiming = {
+            serverTimeOffset, nowEstimate, offsetAgeMs: offsetUpdatedAt === null ? null : performance.now() - offsetUpdatedAt, turnStartedAt: previous.turnStartedAt,
+            publicationTimeMargin: publicationMargin, elapsed, incrementTime,
+            remainingBeforeMargin: Number(moverPreviousBudget) - (nowEstimate - Number(previous.turnStartedAt)),
+            moverPreviousBudget, moverBudget
+          };
         }
-        
+
+        lastTiming = instrumentTiming;
+        lastProposalAt = performance.now();
+        instrumentLog('publish-attempt-ok', {
+          pubId, attemptCount, transactionCount, callbackCount, compareMs, payloadMetrics, mover, remotePly: previous?.ply ?? null, remoteTurn: previous?.turn ?? null,
+          remotePositionKey: instrumentPositionFingerprint(previous?.state),
+          localPositionKey: instrumentPositionFingerprint(state),
+          timing: instrumentTiming, publishedBudgetWhite: budgetWhite, publishedBudgetBlack: budgetBlack
+        });
+
         return {
           ...current,
           match: {
@@ -711,19 +950,188 @@ export function setupOnlineLobby(callbacks = {}) {
             ply: nextPly,
             turn: state.currentPlayer,
             state,
-            timeline,
+            timeline: compactTimeline,
             updatedAt: Math.max(Date.now(), previous?.updatedAt || 0),
             turnStartedAt: previous ? svc.db.serverTimestamp() : 0,
             budgetWhite,
             budgetBlack
           }
         };
-      }, currentOperation);
-    
-    
+      }, currentOperation, (error, classification) => {
+        permissionRejected = classification === 'rejected';
+        hadRejection ||= permissionRejected;
+        instrumentLog('publish-error', {
+          pubId, attemptCount, move, nextPly, classification,
+          errorCode: error?.code ?? null, errorMessage: error?.message ?? null,
+          temporalWindow: lastTiming ? {
+            earliestServerNow: lastTiming.nowEstimate + lastTiming.publicationTimeMargin - 3000,
+            latestServerNow: lastTiming.nowEstimate + lastTiming.publicationTimeMargin,
+            deadline: lastTiming.turnStartedAt + lastTiming.moverPreviousBudget,
+            responseEstimate: serverNow(),
+            proposalToErrorMs: performance.now() - lastProposalAt
+          } : null
+        });
+      });
+    };
+
+    let result = await publishAttempt();
+    // Uma recuperação adicional, limitada, sem alterar o orçamento permitido pelas regras.
+    for (let retry = 0; retry < 2 && result === 'rejected' && (permissionRejected || initialMismatch) && currentOperation() && initial.match; retry++) {
+      try {
+        const fresh = (await svc.db.get(path)).val();
+        if (!currentOperation()) return 'obsolete';
+        const previous = fresh?.match;
+        const budget = side === 'white' ? previous?.budgetWhite : previous?.budgetBlack;
+        if (fresh?.status === 'ready' && !fresh.outcome && (fresh.round || 0) === publishingRound &&
+          isOwnPlayer(fresh.players?.[side], uid) && previous?.turn === side &&
+          !previous.state?.gameOver && previous.turnStartedAt > 0 &&
+          Number.isFinite(budget) && budget > serverNow() - previous.turnStartedAt &&
+          samePublishedState(previous, initial.match) && samePublishedState(fresh.timeControl, initial.timeControl)) {
+          // Experimento: desloca a janela somente após rejeição de uma proposta temporal.
+          if (permissionRejected && lastTiming) publicationMargin = PUBLICATION_RETRY_MARGINS[retry];
+          instrumentLog('publish-retry', { pubId, attemptCount, move, nextPly, publicationMargin, retry: retry + 1, reason: initialMismatch ? 'estado-inicial-reconsulta' : 'permission-denied-estado-intacto' });
+          firstAttempt = true;
+          permissionRejected = false;
+          initialMismatch = false;
+          lastTiming = null;
+          lastProposalAt = null;
+          result = await publishAttempt();
+        } else {
+          instrumentLog('publish-retry-blocked', { pubId, reason: 'estado-alterado-ou-expirado' });
+          break;
+        }
+      } catch (error) {
+        instrumentLog('publish-retry-blocked', { pubId, reason: error?.message ?? 'consulta-falhou' });
+        break;
+      }
+    }
+
+    // Rev17 — causa da classificação final, só para a tentativa que de fato esgotou a sequência
+    // (nunca sobrepõe o resultado em si). 'permission-denied' é a ÚNICA causa tratada como
+    // candidata a recuperação não destrutiva em reconcilePublication(); qualquer guard estrutural
+    // (round mudou, não é mais a vez deste lado, etc.) vira uma causa distinta, que a
+    // reconciliação nunca tenta "recuperar" automaticamente.
+    const cause = result !== 'rejected' ? null :
+      permissionRejected ? 'permission-denied' :
+      initialMismatch ? 'initial-mismatch' :
+      lastGuardReason || 'causa-desconhecida';
+
+    instrumentLog('publish-end', {
+      pubId, roomCode: code, side, origin, move, round: publishingRound, nextPly,
+      attemptCount, transactionCount, durationMs: PUBLICATION_INSTRUMENTATION ? Date.now() - pubStartedAt : null,
+      classification: result, cause,
+      moveStatus: result === 'committed' ? (hadRejection || transactionCount > 1 ? 'recuperado' : 'confirmado') : result === 'rejected' ? 'rejeitado' : result
+    });
+
+    if (detail) Object.assign(detail, { cause, initial, nextPly, proposedState: state });
     return result;
+    } finally { activePublicationCount--; }
   }
   
+  // Rev17 — extrai, da timeline compactada já confirmada pelo servidor, o estado de tabuleiro
+  // registrado para um ply específico (decodificando via expandOnlineTimeline). Usado só para
+  // comparar, por igualdade estrutural (samePublishedState), se um lance proposto corresponde ao
+  // que está de fato gravado naquele ply — nunca para reconstruir ou aplicar nada diretamente.
+  // Rev17 (revisão corretiva, R17-03) — expandOnlineTimeline() devolve um array na MESMA ordem dos
+  // dados brutos de match.timeline, não um array indexado por ply. A partir do primeiro lance,
+  // appendCompactOnlineTimeline() grava uma âncora de ply 0 (a posição inicial) ANTES da entrada do
+  // próprio lance — ou seja, timeline[k].ply === k para uma partida sem buracos (índice de array e
+  // campo ply coincidem só porque cada ply, a partir do 0, tem exatamente uma entrada). Indexar por
+  // `ply - 1` (versão anterior desta função) buscava sistematicamente a entrada do ply ANTERIOR ao
+  // pretendido, não a do ply correto — toda comparação subsequente comparava a posição ANTES do
+  // nosso lance com o estado proposto (que é a posição DEPOIS do lance), o que nunca bate. Agora
+  // localizamos a entrada pelo seu próprio campo `ply`, sem depender de nenhuma convenção implícita
+  // de indexação — correto também se a representação da timeline mudar no futuro.
+  // Retorna { found, state }: `found` distingue "não existe entrada para este ply" (nunca prova de
+  // fraude — ver decideReconciliation) de "existe e o conteúdo foi extraído" (`state`, que ainda
+  // pode legitimamente divergir da proposta).
+  function extractTimelineStateAtPly(freshMatch, ply) {
+    if (!freshMatch || !Number.isInteger(ply) || ply < 0) return { found: false, state: null };
+    try {
+      const expanded = expandOnlineTimeline(freshMatch.timeline, freshMatch.state);
+      const entry = expanded.find(item => item && item.ply === ply);
+      return entry ? { found: true, state: entry.state } : { found: false, state: null };
+    } catch {
+      return { found: false, state: null };
+    }
+  }
+
+  // Rev17 — reconciliação pós-esgotamento das tentativas automáticas de publishState(). Faz
+  // EXATAMENTE UMA leitura de reconciliação (sem nenhuma escrita) e delega toda a decisão à função
+  // pura decideReconciliation() (onlineReconciliation.js), que pode ser testada sem Firebase.
+  // `detail` é o mesmo objeto já preenchido por publishState() (cause/initial/nextPly/proposedState).
+  //
+  // Rev17 (revisão corretiva, R17-02) — `.info/connected` deixou de ser só diagnóstico. A revisão
+  // cruzada corrigiu nossa interpretação original: get() bem-sucedido não ser prova absoluta de
+  // atualidade não significa que a conectividade deva ser ignorada como condição operacional.
+  // `connectivitySufficient` exige conexão confirmada ANTES e DEPOIS da leitura, sem troca de
+  // geração de conexão no meio do caminho — qualquer evidência de desconexão (ou a ausência de
+  // qualquer confirmação positiva) impede os desfechos que liberariam uma nova jogada ou aplicariam
+  // estado novo, rebaixando-os para blocked dentro da própria decideReconciliation(). Continua
+  // sendo uma condição necessária, nunca suficiente: conectividade boa nunca é, isoladamente,
+  // motivo para liberar nada.
+  async function reconcilePublication(detail) {
+    const { cause, initial, nextPly, proposedState, uncertain } = detail || {};
+    if (!room || !ownSide || !activeServices || !initial) {
+      return { outcome: 'blocked', reason: 'reconciliacao-sem-contexto', fresh: null, connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+    }
+    const svc = activeServices;
+    const side = ownSide;
+    const uid = svc.authentication.currentUser.uid;
+    const connectedBefore = isConnectedNow();
+    const generationBefore = getConnectionGeneration();
+    instrumentLog('reconciliation-start', { cause, nextPly, publishingRound: initial.round, connected: connectedBefore, connectionGeneration: generationBefore });
+    let fresh = null;
+    try {
+      const path = svc.db.ref(svc.database, `rooms/${room}`);
+      fresh = (await svc.db.get(path)).val();
+    } catch (error) {
+      instrumentLog('reconciliation-read', { cause, ok: false, error: error?.message ?? String(error) });
+      return { outcome: 'blocked', reason: 'leitura-falhou', fresh: null, connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+    }
+    const connectedAfter = isConnectedNow();
+    const generationAfter = getConnectionGeneration();
+    instrumentLog('reconciliation-read', {
+      cause, ok: true, connectedBefore, connectedAfter,
+      connectionStableDuringRead: connectedBefore === true && connectedAfter === true && generationBefore === generationAfter,
+      freshRound: fresh?.round ?? null, freshPly: fresh?.match?.ply ?? null, freshOutcome: fresh?.outcome?.type ?? null
+    });
+
+    // R17-03 (revisão corretiva) — exige entrada efetivamente encontrada E proposta efetivamente
+    // presente antes de comparar; nunca interpreta "os dois lados ausentes" como confirmação válida.
+    const timelineLookup = Boolean(fresh?.match)
+      ? extractTimelineStateAtPly(fresh.match, nextPly)
+      : { found: false, state: null };
+    const timelineEntryFound = timelineLookup.found;
+    const usableState = state => state && Array.isArray(state.pieces) && Array.isArray(state.moveHistory) && state.moveHistory.length === nextPly;
+    const timelineComparisonAvailable = Boolean(timelineEntryFound && usableState(timelineLookup.state) && usableState(proposedState));
+    const timelineEntryMatchesProposal = timelineComparisonAvailable && samePublishedState(timelineLookup.state, proposedState);
+
+    // R17-02 (revisão corretiva) — necessário, nunca suficiente: ver comentário acima da função.
+    const connectivitySufficient = connectedBefore === true && connectedAfter === true &&
+      generationBefore === generationAfter;
+
+    const verdict = decideReconciliation({
+      cause, fresh, initial, side, uid,
+      publishingRound: initial.round || 0, nextPly,
+      serverNowEstimate: serverNow(),
+      isOwnPlayer, samePublishedState, timelineEntryMatchesProposal, timelineEntryFound,
+      connectivitySufficient, timelineComparisonAvailable, uncertain
+    });
+
+    instrumentLog('reconciliation-' + (
+      verdict.outcome === 'recovered' ? 'recovered' :
+      verdict.outcome === 'blocked' ? 'blocked' :
+      verdict.outcome === 'timeout' ? 'timeout' :
+      verdict.outcome === 'obsolete' ? 'obsolete' :
+      verdict.outcome === 'invalidate' ? 'invalidated' :
+      verdict.outcome === 'foreign-outcome' ? 'outcome' :
+      'confirmed'
+    ), { cause, outcome: verdict.outcome, reason: verdict.reason, nextPly, freshPly: fresh?.match?.ply ?? null, timelineEntryFound, connectivitySufficient });
+
+    return { ...verdict, fresh, connected: connectedAfter, connectionGeneration: generationAfter };
+  }
+
   // Leitura pontual (sem nenhuma escrita) do estado atual da sala. Usada apenas para reconciliar,
   // no próprio cliente, uma publicação cujo resultado ficou incerto (ex.: falha de comunicação).
   async function peekRoomMatch() {
@@ -839,7 +1247,7 @@ export function setupOnlineLobby(callbacks = {}) {
         
         if (ownSide && data.status === 'interrupted') {
           if (data.outcome?.type === 'timeout' && readyNotified) {
-            onOutcome(data.outcome, data.departureKind);
+            onOutcome(data.outcome, data.departureKind, data.match?.ply);
             message('Partida encerrada por tempo.');
             return;
           }
@@ -852,7 +1260,7 @@ export function setupOnlineLobby(callbacks = {}) {
           }
           if (data.outcome && ['abort', 'abandon'].includes(data.outcome.type) &&
             data.interruptedBy !== ownSide) {
-            onOutcome(data.outcome, data.departureKind);
+            onOutcome(data.outcome, data.departureKind, data.match?.ply);
             message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
             return;
           }
@@ -913,6 +1321,7 @@ export function setupOnlineLobby(callbacks = {}) {
             playerNames: { white: cleanName(players.white?.name) || 'Brancas', black: cleanName(players.black?.name) || 'Pretas' },
             publishState,
             peekRoomMatch,
+            reconcilePublication,
             onlineAction: action,
             timeControl: data.timeControl || { initialTime: 600000, incrementTime: 0 },
             variant: data.variant === 'chess960' ? 'chess960' : 'classic',
@@ -941,7 +1350,15 @@ export function setupOnlineLobby(callbacks = {}) {
           (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
           lastMatchPly = match.ply;
           lastClockAnchor = match.turnStartedAt;
-          onState(match.state, match.ply, match.timeline || [], {
+          // Instrumentação temporária: mesmas chaves (sala/round/ply) usadas no lado que publica,
+          // para permitir cruzar os logs dos dois clientes de uma mesma transição de turno.
+          instrumentLog('receive-state', {
+            roomCode, side: ownSide, round: match.round, ply: match.ply, turn: match.turn,
+            turnStartedAt: match.turnStartedAt, budgetWhite: match.budgetWhite, budgetBlack: match.budgetBlack,
+            move: match.state.moveHistory?.at(-1)?.san || match.state.moveHistory?.at(-1)?.notation || null,
+            remotePositionKey: instrumentPositionFingerprint(match.state)
+          });
+          onState(match.state, match.ply, expandOnlineTimeline(match.timeline, match.state), {
             round: match.round,
             ply: match.ply,
             turn: match.turn,
@@ -951,7 +1368,12 @@ export function setupOnlineLobby(callbacks = {}) {
           });
         }
         
-        if (ownSide && readyNotified && data.outcome) onOutcome(data.outcome, data.departureKind);
+        if (ownSide && readyNotified && data.outcome) {
+          instrumentLog('receive-outcome', { roomCode, side: ownSide, round: data.round || 0,
+            ply: match?.ply, turn: match?.turn, turnStartedAt: match?.turnStartedAt,
+            budgetWhite: match?.budgetWhite, budgetBlack: match?.budgetBlack, outcome: data.outcome });
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+        }
         const members = ['white', 'black']
           .filter(side => Boolean(players[side])).length;
         
@@ -1540,12 +1962,13 @@ export function rebuildOnlineReplayHistory(snapshots, timeline) {
       item.state && Array.isArray(item.state.moveHistory))
     .sort((a, b) => a.ply - b.ply)
     .filter((item, index, items) => index === 0 || item.ply !== items[index - 1].ply)
-    .map(item => structuredClone(item.state));
+    .map(item => item.state);
+  const cloned = structuredClone(rebuilt);
   
-  if (localInitial && !rebuilt.some(snapshot => snapshot.moveHistory.length === 0)) {
-    rebuilt.unshift(localInitial);
+  if (localInitial && !cloned.some(snapshot => snapshot.moveHistory.length === 0)) {
+    cloned.unshift(localInitial);
   }
-  return rebuilt;
+  return cloned;
 }
 
 // Organiza os estados do replay por meio-lance, incluindo o estado final
@@ -1561,8 +1984,8 @@ export function buildOnlineReplayStates(snapshots, finalState) {
 }
 
 // Reconstrói capturas ausentes nos estados do replay sem modificar os dados originais
-export function completeOnlineReplayCaptures(states) {
-  const result = structuredClone(states);
+export function completeOnlineReplayCaptures(states, capturesOnly = false) {
+  const result = capturesOnly ? states.map(state => ({pieces: state.pieces, moveHistory: state.moveHistory, capturedPieces: state.capturedPieces})) : structuredClone(states);
   const accumulated = { white: [], black: [] };
   for (let i = 0; i < result.length; i++) {
     const state = result[i];

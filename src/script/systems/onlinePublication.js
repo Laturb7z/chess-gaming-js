@@ -1,5 +1,10 @@
 // Code Made By Laturb7z | Vitor Almeida
 
+// Rev17 — ver onlineLobby.js para a explicação completa do mecanismo de fingerprint de build
+// (scripts/build-fingerprint.mjs). Este arquivo contém a classificação de publicação e a
+// comparação estrutural usadas tanto pela publicação quanto pela reconciliação.
+export const BUILD_FINGERPRINT = '728b48108cc7b3c0c694946ca2500dff66f66a665131204b6b721cfbb7466e1c';
+
 // Identidade local de uma publicação e comparação no formato persistido pelo Firebase.
 export function createPublicationGate() {
   let active = null;
@@ -20,19 +25,61 @@ export function createPublicationGate() {
 }
 
 // Normaliza ambos para o mesmo formato, preservando a associação índice/valor.
-function normalize(value) {
-  if (value == null) return undefined;
-  if (typeof value !== 'object') return value;
-  const entries = Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, item]) => [key, normalize(item)]).filter(([, item]) => item !== undefined);
-  return entries.length ? Object.fromEntries(entries) : undefined;
+function isAbsent(value) {
+  return value == null || (typeof value === 'object' && Object.values(value).every(isAbsent));
 }
 export function samePublishedState(a, b) {
-  return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+  if (a === b) return true;
+  if (isAbsent(a)) return isAbsent(b);
+  if (isAbsent(b)) return false;
+  if (typeof a !== 'object' || typeof b !== 'object') return a === b;
+  for (const key of Object.keys(a)) {
+    if (!samePublishedState(a[key], Object.hasOwn(b, key) ? b[key] : undefined)) return false;
+  }
+  for (const key of Object.keys(b)) {
+    if (!Object.hasOwn(a, key) && !isAbsent(b[key])) return false;
+  }
+  return true;
 }
 
-// Classifica o retorno da transação sem confundir ausência de cache com rejeição.
-export async function runPublicationTransaction(run, update, isCurrent) {
+// Somente no primeiro callback do primeiro lance: substitui uma estimativa
+// local da âncora pela leitura inicial, sem aceitar outras divergências.
+// O CAS do Firebase continua verificando a base real no servidor.
+export function canRebaseInitialClock(current, initial, nextPly, firstAttempt) {
+  const cached = current?.match;
+  const confirmed = initial?.match;
+  return Boolean(firstAttempt && nextPly === 1 && cached?.ply === 0 &&
+    confirmed?.ply === 0 && cached.turn === 'white' && confirmed.turn === 'white' &&
+    Number.isFinite(cached.turnStartedAt) && cached.turnStartedAt >= 0 &&
+    Number.isFinite(confirmed.turnStartedAt) && confirmed.turnStartedAt > 0 &&
+    cached.turnStartedAt !== confirmed.turnStartedAt &&
+    samePublishedState({...current, match: {...cached, turnStartedAt: confirmed.turnStartedAt}}, initial));
+}
+
+// Reconhece uma rejeição definitiva do servidor (regras do Firebase) independentemente de
+// variações de capitalização/formatação do código ou da mensagem de erro entre SDKs/versões
+// (ex.: "PERMISSION_DENIED", "permission_denied", "permission-denied"). Prioriza error.code
+// quando presente — é o campo estruturado e estável do SDK — e só recorre a error.message como
+// reserva quando não há code algum, para não arriscar um falso positivo por uma mensagem que
+// mencione "permission" incidentalmente enquanto o code já indica outra causa (ex.: UNAVAILABLE).
+function isPermissionDenied(error) {
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z]+/g, '_');
+  const code = normalize(error?.code);
+  if (code) return code.includes('permission_denied');
+  return normalize(error?.message).includes('permission_denied');
+}
+
+// Classifica o retorno da transação sem confundir ausência de cache com rejeição, e sem
+// confundir uma rejeição definitiva do servidor (permission_denied — as regras recusaram o
+// dado proposto) com uma falha de comunicação genuína (rede instável, etc., onde o resultado
+// real da escrita é desconhecido). As duas levavam ao mesmo "uncertain" antes desta correção,
+// o que forçava uma reconsulta (peekRoomMatch) desnecessária para uma rejeição que já era
+// definitiva, atrasando a invalidação e poluindo o diagnóstico.
+// onError (opcional, parte da instrumentação temporária — ver onlineLobby.js) é chamado com
+// (error, classificacaoFinal) sempre que a transação lançar, antes do retorno. Nunca participa
+// da classificação em si; serve só para o chamador conseguir correlacionar o erro bruto (código
+// e mensagem) com o restante dos dados de uma mesma tentativa de publicação.
+export async function runPublicationTransaction(run, update, isCurrent, onError) {
   let reason = 'uncertain';
   try {
     const result = await run(current => {
@@ -47,7 +94,13 @@ export async function runPublicationTransaction(run, update, isCurrent) {
     return result.committed ? 'committed' : reason;
   } catch (error) {
     if (!isCurrent()) return 'obsolete';
+    if (isPermissionDenied(error)) {
+      console.warn('[PvP] Publicação rejeitada pelo servidor (permission_denied):', error);
+      try { onError?.(error, 'rejected'); } catch { /* instrumentação nunca derruba o fluxo real */ }
+      return 'rejected';
+    }
     console.warn('[PvP] Publicação sem confirmação:', error);
+    try { onError?.(error, 'uncertain'); } catch { /* instrumentação nunca derruba o fluxo real */ }
     return 'uncertain';
   }
 }

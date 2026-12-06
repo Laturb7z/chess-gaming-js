@@ -1,0 +1,9 @@
+import {readFile,writeFile} from 'node:fs/promises';
+const reports=[];
+for(const name of ['PB05','PB06','report']){
+ try{reports.push(JSON.parse(await readFile(`artifacts/${name}.json`,'utf8')));}catch{reports.push({results:[{id:name,status:'NOT_EXECUTABLE',reason:'relatório ausente'}],violations:[]});}
+}
+const results=reports[2].results.filter(x=>!['PB05','PB06'].includes(x.id)).concat(...reports.slice(0,2).map(r=>r.results));
+const codes=process.argv.slice(2).map(Number);
+const exitCode=codes.some(c=>![0,2].includes(c))||reports.some(r=>r.violations.length)||results.some(r=>r.status==='FAIL')?1:Array.from({length:13},(_,i)=>'PB'+String(i+1).padStart(2,'0')).some(id=>results.filter(r=>r.id===id).length!==1)||results.some(r=>r.status!=='PASS')?2:0;
+await writeFile('artifacts/combined.json',JSON.stringify({exitCode,codes,results},null,2));process.exitCode=exitCode;

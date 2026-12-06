@@ -8,6 +8,7 @@ export function createPremove({
   execute,
   isValidTarget,
   onInvalid,
+  onDiagnostic = () => {},
   canCastlePremove = () => false,
   getChess960CastleOrigins = () => null
 }) {
@@ -59,6 +60,7 @@ export function createPremove({
   
   // Limpa a fila de pré-movimentos e seus elementos visuais
   function clear() {
+    if (moves.length) onDiagnostic('premove-clear', { count: moves.length });
     moves.length = 0;
     origin = null;
     clearVisual();
@@ -600,6 +602,7 @@ export function createPremove({
     if (!moves.length) return;
     
     const next = moves.shift();
+    onDiagnostic('premove-flush', { from: next.from, to: next.to, remaining: moves.length });
     origin = null;
     
     clearVisual();
@@ -617,6 +620,7 @@ export function createPremove({
     }
     
     if (success === false || success == null) {
+      onDiagnostic('premove-cancelled', { from: next.from, to: next.to, remaining: moves.length });
       clear();
       return;
     }
