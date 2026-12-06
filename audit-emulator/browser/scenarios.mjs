@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 import {readFile} from 'node:fs/promises';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=20000){const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await sleep(100);}throw Error('condition timeout');}
@@ -9,7 +10,8 @@ async function download(p,selector){const [d]=await Promise.all([p.waitForEvent(
 async function storage(p){return p.evaluate(async()=>{const m=await import('/src/script/systems/gameStats.js');const index=m.getFinishedGames();return {registered:JSON.parse(localStorage.getItem('chess-game-registered-results')||'[]'),stats:m.getGameStats(),index,records:await Promise.all(index.map(x=>m.loadFinishedGame(x.id)))};});}
 export async function runScenarios({pair,record}){
  const pending=(id,reason)=>record({id,status:'NOT_IMPLEMENTED',reason});
- const test=async(id,fn)=>{try{record({id,status:'PASS',evidence:await fn()});return true;}catch(e){record({id,status:'FAIL',error:e.name,stage,reason:e.code==='ERR_ASSERTION'?'assertion failed':e.message==='condition timeout'?'condition timeout':'operation failed'});return false;}};
+ let evidence={};
+ const test=async(id,fn)=>{evidence={};try{record({id,status:'PASS',evidence:await fn()});return true;}catch(e){record({id,status:'FAIL',error:e.name,stage,reason:e.code==='ERR_ASSERTION'?'assertion failed':e.message==='condition timeout'?'condition timeout':'operation failed',evidence});return false;}};
  let normal;
  let stage='pair';
  const ok=await test('F2-normal',async()=>{
@@ -88,12 +90,40 @@ export async function runScenarios({pair,record}){
   return {initial,confirmed,mark,optimistic:await board(b)};
  };
  const recover=async(q,x)=>{await shim(q.b,'auditReleaseRead');await until(async()=> (await diagnostics(q.b)).slice(x.mark).some(e=>e.event==='reconciliation-recovered-ui'));await until(async()=>JSON.stringify(await board(q.b))===JSON.stringify(x.confirmed));assert.deepEqual(await history(q.b),['e4']);};
- const noNewMove=async(q,x,action)=>{const mark=(await diagnostics(q.b)).length;await action();await sleep(350);assert.deepEqual(await board(q.b),x.optimistic);assert.deepEqual((await readRoom(q)).match,x.initial.match);assert(!(await diagnostics(q.b)).slice(mark).some(e=>e.event==='publish-start'));assert.equal(await q.b.locator('.premove-visual-piece').count(),0);};
+ const noNewMove=async(q,x,action,label)=>{
+  const mark=(await diagnostics(q.b)).length;stage=label+'-action';await action();await sleep(350);
+  const observed={boardUnchanged:JSON.stringify(await board(q.b))===JSON.stringify(x.optimistic),remoteUnchanged:isDeepStrictEqual((await readRoom(q)).match,x.initial.match),newPublications:(await diagnostics(q.b)).slice(mark).filter(e=>e.event==='publish-start').length,premoveVisuals:await q.b.locator('.premove-visual-piece').count()};
+  evidence[label]=observed;
+  stage=label+'-board';assert(observed.boardUnchanged);
+  stage=label+'-remote';assert(observed.remoteUnchanged);
+  stage=label+'-publication';assert.equal(observed.newPublications,0);
+  stage=label+'-queue';assert.equal(observed.premoveVisuals,0);
+ };
  const readRoom=q=>q.read();
  const drag=async(p,from,to)=>{const cell=s=>p.locator(`#chessboard [data-row="${8-Number(s[1])}"][data-col="${s.charCodeAt(0)-97}"]`).first();const f=await cell(from).boundingBox(),t=await cell(to).boundingBox();assert(f&&t);await p.mouse.move(f.x+f.width/2,f.y+f.height/2);await p.mouse.down();await p.mouse.move(t.x+t.width/2,t.y+t.height/2,{steps:10});await p.mouse.up();};
- await test('C5-click-drag-premove',async()=>{const q=await pair({premove:true});try{stage='C5-block';const x=await blocked(q);const clock=await q.b.locator('#black-time').innerText();stage='C5-click';await noNewMove(q,x,()=>move(q.b,'d7','d5'));stage='C5-drag';await noNewMove(q,x,()=>drag(q.b,'g8','f6'));stage='C5-premove';await noNewMove(q,x,()=>move(q.b,'b8','c6'));await sleep(1100);assert.notEqual(await q.b.locator('#black-time').innerText(),clock);await recover(q,x);return {click:true,drag:true,premoveVisualAbsent:true,clockContinued:true};}finally{await q.close();}});
+ await test('C5-click-drag-premove',async()=>{const q=await pair({premove:true});try{
+  stage='C5-block';const x=await blocked(q);
+  const clocks=async p=>({white:await p.locator('#white-time').innerText(),black:await p.locator('#black-time').innerText(),active:await p.locator('#white-clock').evaluate(e=>e.classList.contains('active'))?'white':await p.locator('#black-clock').evaluate(e=>e.classList.contains('active'))?'black':null});
+  evidence.clockBefore={whiteClient:await clocks(q.a),blackClient:await clocks(q.b)};
+  await noNewMove(q,x,()=>move(q.b,'d7','d5'),'C5-click');
+  await noNewMove(q,x,()=>drag(q.b,'g8','f6'),'C5-drag');
+  await noNewMove(q,x,()=>move(q.b,'b8','c6'),'C5-premove');
+  stage='C5-clock';await sleep(2100);evidence.clockAfter={whiteClient:await clocks(q.a),blackClient:await clocks(q.b)};
+  evidence.remoteClock={turn:x.initial.match.turn,anchor:x.initial.match.turnStartedAt,budget:x.initial.match.budgetBlack,remainingMs:x.initial.match.turnStartedAt+x.initial.match.budgetBlack-Date.now()};
+  assert.notEqual(evidence.clockAfter.blackClient.black,evidence.clockBefore.blackClient.black);
+  stage='C5-recover';await recover(q,x);return {...evidence,click:true,drag:true,premoveVisualAbsent:true,clockContinued:true};
+ }finally{await q.close();}});
  await test('D1-timeout-blocked',async()=>{const q=await pair({short:true});try{stage='D1-block';const x=await blocked(q);assert.equal(x.initial.timeControl.initialTime,60000);stage='D1-expiration';const terminal=await until(async()=>{const r=await q.read();return r.outcome?r:null;},75000);assert.equal(terminal.outcome.type,'timeout');assert.equal(terminal.outcome.loser,'black');assert.deepEqual(terminal.match,x.initial.match);stage='D1-release';await shim(q.b,'auditReleaseRead');await Promise.all([q.a,q.b].map(p=>p.locator('#checkmate-overlay').waitFor({state:'visible',timeout:20000})));const archives=await Promise.all([q.a,q.b].map(p=>until(async()=>{const s=await storage(p);return s.records.length===1&&s.records[0]?s:null;})));for(const s of archives){assert.deepEqual(s.records[0].finalState.moveHistory.map(m=>m.san),['e4']);assert.equal(s.records[0].result,'1-0');assert.equal(s.stats.pvp.played,1);}return {outcome:terminal.outcome,confirmedPly:terminal.match.ply,archives:archives.map(s=>s.records.length)};}finally{await q.close();}});
- await test('D2-pgn-blocked',async()=>{const q=await pair();try{stage='D2-block';const x=await blocked(q);stage='D2-live-export';const pgn=await download(q.b,'#export-pgn-btn');assert.match(pgn,/\b1\.\s*e4\b/);assert.doesNotMatch(pgn,/\b1\.\s*e4\s+e5\b/);await recover(q,x);return {confirmedOnly:true};}finally{await q.close();}});
+ await test('D2-pgn-blocked',async()=>{const q=await pair();try{
+  stage='D2-block';const x=await blocked(q);
+  evidence.confirmedSAN=x.initial.match.state.moveHistory.map(m=>m.san);evidence.localHistory=await history(q.b);
+  stage='D2-live-export-download';const pgn=await download(q.b,'#export-pgn-btn');
+  // Registra apenas movetext e resultado, sem URLs, nomes ou identificadores dos cabeçalhos.
+  evidence.movetext=pgn.split(/\r?\n/).filter(line=>!line.trimStart().startsWith('[')).join(' ').trim().slice(0,2000);
+  stage='D2-live-export-confirmed';assert.match(pgn,/\b1\.\s*e4\b/);
+  stage='D2-live-export-unconfirmed';assert.doesNotMatch(pgn,/\b1\.\s*e4\s+e5\b/);
+  stage='D2-recover';await recover(q,x);return {...evidence,confirmedOnly:true};
+ }finally{await q.close();}});
  await test('D2-archive-D3-convergence-D5-reconnect',async()=>{const q=await pair();try{stage='D2-recover';const x=await blocked(q);await recover(q,x);stage='D3-retry';await move(q.b,'e7','e5');await until(async()=> (await q.read()).match?.ply===2);await until(async()=>JSON.stringify(await history(q.a))===JSON.stringify(['e4','e5'])&&JSON.stringify(await history(q.b))===JSON.stringify(['e4','e5']));assert.deepEqual(await board(q.a),await board(q.b));const fens=await Promise.all([q.a,q.b].map(p=>download(p,'#export-fen-btn')));assert.equal(fens[0],fens[1]);stage='D2-terminal';await q.a.locator('#resign-game-btn').click();await q.a.locator('#confirm-resign-btn').click();await Promise.all([q.a,q.b].map(p=>p.locator('#checkmate-overlay').waitFor({state:'visible'})));const pgns=await Promise.all([q.a,q.b].map(p=>download(p,'#export-finished-pgn-btn')));assert.equal(pgns[0],pgns[1]);assert.match(pgns[0],/\b1\.\s*e4\s+e5\b/);assert.match(pgns[0],/0-1\s*$/);const archives=await Promise.all([q.a,q.b].map(p=>until(async()=>{const s=await storage(p);return s.records.length===1&&s.records[0]?s:null;})));for(const s of archives){assert.deepEqual(s.records[0].finalState.moveHistory.map(m=>m.san),['e4','e5']);assert.deepEqual(s.records[0].states.map(t=>t.moveHistory.length),[0,1,2]);assert.equal(s.registered.length,1);assert.equal(s.stats.pvp.played,1);}stage='D5-reconnect';const mark=(await diagnostics(q.b)).length;await q.b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOffline(d.auditDatabase());});await until(async()=> (await diagnostics(q.b)).slice(mark).some(e=>e.event==='connection-state'&&e.connected===false));await q.b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOnline(d.auditDatabase());});await until(async()=> (await diagnostics(q.b)).slice(mark).some(e=>e.event==='connection-state'&&e.connected===true));await sleep(1000);assert.deepEqual(await storage(q.b),archives[1]);assert.deepEqual(await storage(q.a),archives[0]);return {fensEqual:true,pgnsEqual:true,replayPlies:[0,1,2],archivesStable:true};}finally{await q.close();}});
  await test('C1-premove-clear',async()=>{const q=await pair({premove:true});try{stage='C1-queued-premove';const x=await blocked(q,{queue:true});await recover(q,x);await move(q.b,'e7','e5');await until(async()=> (await q.read()).match?.ply===2);await move(q.a,'g1','f3');await until(async()=> (await q.read()).match?.ply===3);await sleep(1200);assert.equal((await q.read()).match.ply,3);assert.equal(await q.b.locator('.premove-visual-piece').count(),0);return {queueCleared:true,noStaleExecution:true};}finally{await q.close();}});
  pending('C5-promotion-castling','posições legais de promoção e roque clássico/960 ainda não preparadas');
