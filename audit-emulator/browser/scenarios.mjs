@@ -129,7 +129,7 @@ export async function runScenarios({pair,record}){
  await test('C5-promotion-castling',async()=>{
   const cases=[
    {name:'promotion',moves:['h2h3','a7a5','h3h4','a5a4','g2g3','a4a3','g3g4','a3b2','f2f3'],reject:'h7h6',special:'b2a1'},
-   ...[false,true].map(chess960=>({name:chess960?'chess960-518':'classic',chess960,moves:['e2e4','e7e5','g1f3','b8c6','f1c4','g8f6','d2d3','f8e7','h2h3'],reject:'a7a6',special:'e8g8'}))
+   ...[false,true].map(chess960=>({name:chess960?'chess960-518':'classic',chess960,moves:['e2e4','e7e5','g1f3','b8c6','f1c4','g8f6','d2d3','f8e7','h2h3'],reject:'a7a6',special:chess960?'e8h8':'e8g8'}))
   ];
   evidence.cases=[];
   for(const c of cases){const q=await pair({chess960:c.chess960});try{
