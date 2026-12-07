@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 
+// O histórico visual usa símbolos distintos para brancas e pretas.
+export const continuationVisualHistory=Object.freeze(['e4','e5','♘f3','♞c6']);
+
 // Uma retomada real pode substituir o socket antigo sem abandonar a sala.
 // Exige evidência positiva da nova sessão de transporte, não apenas ausência de erro.
 export function resumedTransport(wire, disconnected, restored, events) {
@@ -131,7 +134,15 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
   const trace=await events();e.publications=trace.filter(v=>v.event==='publish-start'&&v.nextPly===2).length;assert.equal(e.publications,1);assert(!trace.some(v=>['reconciliation-recovered-ui','invalidate-match'].includes(v.event)));
   assert.equal((await storage(a)).records.length,0);assert.equal((await storage(b)).records.length,0);
   e.stage='continue';await move(b,'b8','c6');const continued=await observed(()=>live(4));if(!continued||!await transportOK())return finish();
-  assert.deepEqual(continued.match.state.moveHistory.map(m=>m.san),['e4','e5','Nf3','Nc6']);await until(async()=>JSON.stringify(await history(a))===JSON.stringify(['e4','e5','♘f3','♘c6'])&&JSON.stringify(await history(b))===JSON.stringify(['e4','e5','♘f3','♘c6'])&&JSON.stringify(await board(a))===JSON.stringify(await board(b)));
+  const expectedHistory=continuationVisualHistory;
+  e.continuation={remotePly:continued.match.ply,remoteSAN:continued.match.state.moveHistory.map(m=>m.san),expectedHistory:[...expectedHistory]};
+  assert.deepEqual(e.continuation.remoteSAN,['e4','e5','Nf3','Nc6']);
+  await until(async()=>{
+   const whiteHistory=await history(a),blackHistory=await history(b);
+   const boardsEqual=JSON.stringify(await board(a))===JSON.stringify(await board(b));
+   Object.assign(e.continuation,{whiteHistory,blackHistory,boardsEqual});
+   return JSON.stringify(whiteHistory)===JSON.stringify(expectedHistory)&&JSON.stringify(blackHistory)===JSON.stringify(expectedHistory)&&boardsEqual;
+  });
   if(!await live(4)||!await transportOK())return finish();
   assert.equal((await events()).filter(v=>v.event==='publish-start'&&v.nextPly===2).length,1);
   e.continuedPly=4;e.noRepublish=true;e.converged=true;e.stage='complete';for(const id of ids)verdicts[id]='PASS';

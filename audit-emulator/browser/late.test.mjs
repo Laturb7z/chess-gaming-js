@@ -220,3 +220,21 @@ test('Fix9: preserva tentativas originais e nunca mascara FAIL com PASS compleme
  const both=combineTransportExperiments(r('INCONCLUSIVE'),f('PASS'));assert.equal(both.status,'PASS');assert.equal(both.evidence.resumedExperiment.status,'INCONCLUSIVE');assert.equal(both.evidence.freshHandshakeExperiment.status,'PASS');
  const final=combineExceptionalResult(row('INCONCLUSIVE','full-close'),both);assert.equal(final.evidence.approvalScope,'controlled-fresh-handshake');assert.equal(final.evidence.fullCloseStatus,'INCONCLUSIVE');assert.equal(combineExceptionalResult(row('FAIL','full-close'),both).status,'FAIL');
 });
+
+
+import {continuationVisualHistory} from './exceptional-half-open.mjs';
+import {renderMoveHistoryUI} from '../../src/script/ui/capturedPiecesUI.js';
+test('Fix10: histórico real distingue os cavalos das brancas e das pretas na continuidade',()=>{
+ const previous=globalThis.document;
+ const element=()=>({children:[],dataset:{},classList:{add(){}},append(...items){this.children.push(...items);},appendChild(item){this.children.push(item);return item;},replaceChildren(...items){this.children=items.flatMap(item=>item.fragment?item.children:[item]);},addEventListener(){},textContent:'',scrollLeft:0});
+ try{
+  globalThis.document={createElement:element,createDocumentFragment:()=>({...element(),fragment:true})};
+  const list=element();
+  const moveHistory=['e4','e5','Nf3','Nc6'].map((san,i)=>({san,color:i%2?'black':'white'}));
+  renderMoveHistoryUI({moveHistoryList:list,moveHistory,currentMoveCount:4,analysisMode:false,onMoveClick(){}});
+  const actual=list.children.flatMap(row=>row.children.filter(child=>child.dataset.moveIndex!==undefined).map(child=>child.textContent));
+  assert.deepEqual(actual,continuationVisualHistory);
+  assert.equal(actual[2],'♘f3');assert.equal(actual[3],'♞c6');
+  assert.notDeepEqual(actual,['e4','e5','♘f3','♘c6']);
+ }finally{globalThis.document=previous;}
+});
