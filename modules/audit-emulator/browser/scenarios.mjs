@@ -1,15 +1,10 @@
+import {diagnostics} from '../diagnostics.mjs';
 import {runLateScenarios} from './scenarios-late.mjs';
 import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
 import {readFile} from 'node:fs/promises';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=20000){const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await sleep(100);}throw Error('condition timeout');}
-// A área de transferência é compartilhada pelo Chromium, inclusive entre contextos.
-let diagnosticTail=Promise.resolve();
-export function diagnostics(p){
- const task=diagnosticTail.then(async()=>{await p.bringToFront();return p.evaluate(async()=>{const m=await import('/src/script/systems/onlineLobby.js');await m.copyPublicationDiagnostics();return JSON.parse(await navigator.clipboard.readText());});});
- diagnosticTail=task.catch(()=>{});return task;
-}
 async function board(p){return p.locator('#chessboard .chess-piece').evaluateAll(es=>es.map(e=>[e.dataset.row,e.dataset.col,e.dataset.type,e.classList.contains('white')?'white':'black']).sort());}
 async function move(p,from,to){for(const s of [from,to]){const col=s.charCodeAt(0)-97,row=8-Number(s[1]);await p.locator(`#chessboard [data-row="${row}"][data-col="${col}"]`).first().click();}}
 async function download(p,selector){const [d]=await Promise.all([p.waitForEvent('download',{timeout:10000}),p.locator(selector).click()]);return readFile(await d.path(),'utf8');}

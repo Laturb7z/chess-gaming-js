@@ -40,6 +40,8 @@ Utiliza Chromium, Playwright, SDK Firebase e dois contextos independentes com em
 
 No GitHub Actions, acesse **Actions → browser/audit test → Run workflow**, selecione `browser/audit` e, após a execução, consulte `combined.json` no artefato `browser-audit-test`. O workflow deve estar presente na branch padrão para permitir o disparo manual.
 
+A auditoria coleta eventos estruturados do console por cliente, sem depender de controles de diagnóstico na interface.
+
 Os controles de indisponibilidade dos emuladores são executados separadamente e incorporados ao resultado consolidado. O código de saída final é 0 para aprovação completa, 1 para falha e 2 para cobertura inconclusiva ou incompleta.
 
 ## Cobertura

@@ -7,8 +7,8 @@ import { appendCompactOnlineTimeline, expandOnlineTimeline } from './onlineTimel
 import { firebaseConfig } from './firebaseConfig.js';
 import { decideReconciliation } from './onlineReconciliation.js';
 
-// Fingerprint embutido no empacotamento para identificar módulos de builds diferentes; não autentica clientes.
-export const BUILD_FINGERPRINT = '4ded3a8c66e05840f745a7c4b89293fa2ce28147adffb7f91abd8654ebf7c6a9';
+// Identifica módulos de builds diferentes; não autentica clientes.
+export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
@@ -49,48 +49,18 @@ function instrumentPositionFingerprint(state) {
   return `${state.pieces.length}:${hash}`;
 }
 
-const publicationDiagnosticBuffer = [];
-const PUBLICATION_DIAGNOSTIC_LIMIT = 3000;
+// Em execução local, os eventos completos permitem auditoria; fora dela, mantém apenas avisos relevantes.
+const verbosePublicationLogs = typeof location === 'undefined' || ['127.0.0.1', 'localhost'].includes(location.hostname);
 
 export function instrumentLog(event, data) {
-  if (!PUBLICATION_INSTRUMENTATION) return;
+  if (!PUBLICATION_INSTRUMENTATION || (!verbosePublicationLogs && !/error|blocked|invalidate|retry/.test(event))) return;
   try {
     const entry = JSON.stringify({ event, timestamp: Date.now(), ...data });
-    publicationDiagnosticBuffer.push(entry);
-    if (publicationDiagnosticBuffer.length > PUBLICATION_DIAGNOSTIC_LIMIT) publicationDiagnosticBuffer.shift();
-    if (/error|blocked|invalidate|retry/.test(event)) console.debug(`[PvP][INSTRUMENT] ${entry}`);
+    console.debug(`[PvP][INSTRUMENT] ${entry}`);
   } catch {
-    // Instrumentação nunca deve derrubar o fluxo real por conta própria.
+    // Instrumentação não deve interromper a partida.
   }
 }
-
-export function exportPublicationDiagnostics() {
-  if (!PUBLICATION_INSTRUMENTATION) return;
-  const blob = new Blob([`[${publicationDiagnosticBuffer.join(',\n')}]`], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `pvp-diagnostico-${Date.now()}.json`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
-export async function copyPublicationDiagnostics() {
-  const text = `[${publicationDiagnosticBuffer.join(',\n')}]`;
-  try { await navigator.clipboard.writeText(text); return; } catch {} // SPCK
-  const field = document.createElement('textarea');
-  field.value = text;
-  field.readOnly = true;
-  field.style.cssText = 'position:fixed;inset:10%;width:80%;height:80%;z-index:2147483647';
-  document.body.appendChild(field);
-  field.focus(); field.select();
-  try { if (document.execCommand('copy')) field.remove(); } catch {} // seleção manual
-  field.addEventListener('blur', () => field.remove(), { once: true });
-}
-
-export const publicationDiagnosticsEnabled = PUBLICATION_INSTRUMENTATION;
 
 const sessionId = crypto.randomUUID();
 const WAITING_ROOM_TIMEOUT = 5 * 60 * 1000;
@@ -148,7 +118,7 @@ async function services() {
       );
     });
 
-    // Rev17 — reflete as constantes REAIS usadas pelo cálculo (nunca uma descrição independente delas) e o fingerprint do build deste módulo, para permitir detectar, só a partir dos próprios diagnósticos, um cache desatualizado ou uma combinação de módulos de builds diferentes (ver Proposta 1 da revisão arquitetural da Rev17).
+    // Registra o fingerprint e as margens efetivamente utilizados.
     instrumentLog('diagnostic-init', {
       buildFingerprint: BUILD_FINGERPRINT,
       publicationTimeMargin: PUBLICATION_TIME_MARGIN,
@@ -746,7 +716,7 @@ export function setupOnlineLobby(callbacks = {}) {
     const move = lastMove?.san || lastMove?.notation || null;
     let hadRejection = false;
 
-    // --- instrumentação temporária: ver bloco PUBLICATION_INSTRUMENTATION no topo do arquivo ---
+    // Identificação da publicação para diagnóstico.
     const pubId = PUBLICATION_INSTRUMENTATION ? `pub-${++publicationInstrumentationSeq}` : null;
     const pubStartedAt = PUBLICATION_INSTRUMENTATION ? Date.now() : 0;
     let attemptCount = 0;

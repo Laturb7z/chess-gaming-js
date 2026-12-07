@@ -3,7 +3,7 @@
 // Chess Gaming JS v1.1.1
 
 // Identificação do build efetivamente carregado pelo navegador.
-export const BUILD_FINGERPRINT = '4ded3a8c66e05840f745a7c4b89293fa2ce28147adffb7f91abd8654ebf7c6a9';
+export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
 
 import { expandOnlineTimeline, BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";
@@ -21,7 +21,7 @@ import {
   rebuildOnlineReplayHistory,
   buildOnlineReplayStates,
   completeOnlineReplayCaptures,
-  serverNow, instrumentLog, exportPublicationDiagnostics, copyPublicationDiagnostics, publicationDiagnosticsEnabled,
+  serverNow, instrumentLog,
   BUILD_FINGERPRINT as LOBBY_BUILD_FINGERPRINT
 } from './systems/onlineLobby.js';
 import { capturedOriginalRookRight, normalizeChess960UciMove, createChess960CastlingAdapter, selectChess960CastlePlan } from "./chess960/chess960Integration.js";
@@ -2201,25 +2201,6 @@ document.addEventListener('DOMContentLoaded', function() {
       <button id="invalid-match-return" type="button"><i class="fa-solid fa-door-open"></i> Sair da sala</button>
     </div>`;
   document.body.appendChild(invalidMatchOverlay);
-  if (publicationDiagnosticsEnabled) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = 'Exportar diagnóstico PvP';
-    button.addEventListener('click', exportPublicationDiagnostics);
-    invalidMatchOverlay.querySelector('.checkmate-panel').appendChild(button);
-    const copyButton = button.cloneNode(true);
-    copyButton.textContent = 'Copiar diagnóstico PvP';
-    copyButton.addEventListener('click', copyPublicationDiagnostics);
-    button.after(copyButton);
-    window.exportPvPDiagnostics = exportPublicationDiagnostics;
-    const roomButton = button.cloneNode(true);
-    roomButton.addEventListener('click', exportPublicationDiagnostics);
-    document.getElementById('leave-online-room')?.after(roomButton);
-    const roomCopy = copyButton.cloneNode(true);
-    roomCopy.addEventListener('click', copyPublicationDiagnostics);
-    roomButton.after(roomCopy);
-  }
-  
   document.getElementById('invalid-match-return').addEventListener('click', () => {
     document.getElementById('leave-online-room')?.click();
   });

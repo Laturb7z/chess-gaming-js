@@ -2,8 +2,8 @@
 
 // Chess Gaming JS v1.1.1
 
-// Fingerprint próprio do módulo, gerado no empacotamento.
-export const BUILD_FINGERPRINT = '4ded3a8c66e05840f745a7c4b89293fa2ce28147adffb7f91abd8654ebf7c6a9';
+// Fingerprint próprio do módulo.
+export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
 
 // Identidade local de uma publicação e comparação no formato persistido pelo Firebase.
 export function createPublicationGate() {

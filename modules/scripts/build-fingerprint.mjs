@@ -91,13 +91,13 @@ if (mode === 'write') {
   const embeddedValues = new Set();
   for (const [relPath, info] of entries) {
     if (info.embedded === PLACEHOLDER) {
-      console.error(`FALHA: ${relPath} ainda não foi empacotado (contém só o marcador).`);
+      console.error(`FALHA: ${relPath} ainda não possui fingerprint (contém só o marcador).`);
       ok = false;
       continue;
     }
     embeddedValues.add(info.embedded);
     if (info.embedded !== recomputed) {
-      console.error(`FALHA: ${relPath} tem fingerprint embutido (${info.embedded}) que não bate com o recalculado (${recomputed}) — o arquivo pode ter sido alterado depois do empacotamento, ou os cinco arquivos pertencem a builds diferentes.`);
+      console.error(`FALHA: ${relPath} tem fingerprint embutido (${info.embedded}) que não bate com o recalculado (${recomputed}) — o conteúdo pode ter mudado após a geração do fingerprint, ou os cinco arquivos pertencem a builds diferentes.`);
       ok = false;
     }
   }

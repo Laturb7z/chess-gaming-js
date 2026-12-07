@@ -135,12 +135,38 @@ test('C2: breakpoint identificado de forma exclusiva no corpo real de restauraç
  assert(source.split('\n')[line].includes('onlineReplaySnapshots.find'));assert.throws(()=>restorationLine(source.replace('function restoreLastConfirmedOnlineState() {','function renamed() {')));
 });
 
-import {diagnostics} from './scenarios.mjs';
-test('diagnósticos: coleta concorrente usa clipboard sequencial e falha não bloqueia a fila',async()=>{
- const order=[];let release;const hold=new Promise(resolve=>{release=resolve;});
- const make=(id,wait,fail=false)=>({async bringToFront(){order.push(`front:${id}`);},async evaluate(){order.push(`read:${id}`);if(wait)await hold;if(fail)throw Error('diagnostic failed');return [id];}});
- const first=diagnostics(make('a',true,true)),second=diagnostics(make('b',false));
- const rejected=assert.rejects(first,/diagnostic failed/);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(order,['front:a','read:a']);release();await rejected;assert.deepEqual(await second,['b']);assert.deepEqual(order,['front:a','read:a','front:b','read:b']);
+import {createDiagnosticCollector,observeDiagnostics,diagnostics} from '../diagnostics.mjs';
+import {EventEmitter} from 'node:events';
+import {instrumentLog} from '../../../src/script/systems/onlineLobby.js';
+test('diagnósticos: clientes independentes, eventos reais e ausência de API pública de exportação',async()=>{
+ const source='http://127.0.0.1:8088/src/script/systems/onlineLobby.js';
+ const message=(text,url=source,type='debug')=>({text:()=>text,type:()=>type,location:()=>({url})});
+ const make=()=>Object.assign(new EventEmitter(),{async evaluate(fn){return fn();}});
+ const a=make(),b=make();observeDiagnostics(a,source);observeDiagnostics(b,source);
+ const debug=console.debug;
+ try {
+  console.debug=text=>a.emit('console',message(text));
+  instrumentLog('diagnostic-init',{buildFingerprint:'a'});
+  console.debug=text=>b.emit('console',message(text));
+  instrumentLog('publish-end',{nextPly:2,classification:'committed'});
+ }finally{console.debug=debug;}
+ a.emit('console',message('mensagem não relacionada'));
+ a.emit('console',message('[PvP][INSTRUMENT] '+JSON.stringify({event:'invalid-source',timestamp:1}),'http://127.0.0.1:8088/other.js'));
+ a.emit('console',message('[PvP][INSTRUMENT] '+JSON.stringify({event:'invalid-type',timestamp:1}),source,'log'));
+ const [x,y]=await Promise.all([diagnostics(a),diagnostics(b)]);
+ assert.equal(x.length,1);assert.equal(x[0].event,'diagnostic-init');assert.equal(x[0].buildFingerprint,'a');
+ assert.equal(y.length,1);assert.equal(y[0].event,'publish-end');assert.equal(y[0].nextPly,2);
+ x[0].event='alterado';assert.equal((await diagnostics(a))[0].event,'diagnostic-init');
+ await assert.rejects(diagnostics(new EventEmitter()),/não registrada/);assert.throws(()=>observeDiagnostics(a,source),/já registrada/);
+ a.emit('console',message('[PvP][INSTRUMENT] {invalid'));await assert.rejects(diagnostics(a),/inválido/);assert.equal((await diagnostics(b)).length,1);
+ const lobby=await import('../../../src/script/systems/onlineLobby.js');
+ for(const key of ['copyPublicationDiagnostics','exportPublicationDiagnostics','publicationDiagnosticsEnabled'])assert(!(key in lobby));
+});
+test('diagnósticos: limite de retenção e rejeição de registros inválidos',()=>{
+ const c=createDiagnosticCollector();assert.equal(c.accept('outro log'),false);
+ for(let i=0;i<3001;i++)assert(c.accept('[PvP][INSTRUMENT] '+JSON.stringify({event:'receive-state',timestamp:i,ply:i})));
+ const events=c.read();assert.equal(events.length,3000);assert.equal(events[0].ply,1);assert.equal(events.at(-1).ply,3000);
+ c.accept('[PvP][INSTRUMENT] '+JSON.stringify({event:'receive-state'}));assert.throws(()=>c.read(),/inválido/);
 });
 
 test('transporte independente: separa novo handshake, registra fechamento remoto sem expor URL e cancela fila',async()=>{

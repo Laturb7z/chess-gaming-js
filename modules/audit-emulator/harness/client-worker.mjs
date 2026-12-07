@@ -6,6 +6,7 @@ import {
   AUDIT_DB_HOST, AUDIT_DB_PORT, AUDIT_AUTH_HOST, AUDIT_AUTH_PORT
 } from './config.mjs';
 import { createStubEnvironment } from './dom-stub.mjs';
+import { createDiagnosticCollector } from '../diagnostics.mjs';
 
 const side = process.argv[2]; // 'white' | 'black' — determina só o papel no cenário, nunca é
                                // repassado ao Firebase como identidade: cada processo se autentica anonimamente, de forma independente, via o Auth Emulator.
@@ -40,7 +41,10 @@ const {
   armReadGate, releaseReadGate,
   shimEvents
 } = await import('./firebase-shim-database.mjs');
-const { setupOnlineLobby, copyPublicationDiagnostics } = await import('../../../src/script/systems/onlineLobby.js');
+const collector = createDiagnosticCollector();
+const originalDebug = console.debug.bind(console);
+console.debug = (...args) => { if (!collector.accept(args[0])) originalDebug(...args); };
+const { setupOnlineLobby } = await import('../../../src/script/systems/onlineLobby.js');
 
 // A3.2 usa orçamento curto configurável para expiração real; os padrões continuam 300000 ms e incremento de 5000 ms.
 const initialTimeMs = Number(process.env.AUDIT_INITIAL_TIME_MS) || 300000;
@@ -170,10 +174,7 @@ process.on('message', async msg => {
         break;
       }
       case 'diagnostics': {
-        let text;
-        Object.defineProperty(globalThis, 'navigator', {configurable:true,value:{clipboard:{writeText:async value=>{text=value;}}}});
-        await copyPublicationDiagnostics();
-        send({type:'reply',id:msg.id,ok:!!text,events:JSON.parse(text)});
+        send({type:'reply',id:msg.id,ok:true,events:collector.read()});
         break;
       }
       case 'snapshot': {

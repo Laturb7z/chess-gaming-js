@@ -1,11 +1,10 @@
 export const origin = 'http://127.0.0.1:8088';
 export const project = 'demo-chess-audit';
-export const fingerprint = '4ded3a8c66e05840f745a7c4b89293fa2ce28147adffb7f91abd8654ebf7c6a9';
+export const fingerprint = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
 export const rulesHash = '269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68';
 export const cdn = 'https://www.gstatic.com/firebasejs/10.14.1/';
 export const mapped = new Map(['app','auth','database'].map(x=>[`${cdn}firebase-${x}.js`, `/__audit/${x}.js`]));
 mapped.set('https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.3/howler.min.js','/__vendor/howler/dist/howler.min.js');
-mapped.set('https://cdn.jsdelivr.net/npm/eruda@3.4.3/eruda.min.js','/__vendor/eruda/eruda.js');
 mapped.set('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css','/__vendor/@fortawesome/fontawesome-free/css/all.min.css');
 export function allowed(raw, websocket=false) {
   try { const u=new URL(raw); if(u.username||u.password||u.hostname!=='127.0.0.1') return false;

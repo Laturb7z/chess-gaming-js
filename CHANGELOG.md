@@ -13,7 +13,8 @@
 
 - Auditoria de navegador: 45/45 resultados consolidados na execução de referência, código de saída 0 e revisão independente favorável. Quatro resultados usam `controlled-fresh-handshake`; subexperimentos convencionais permanecem inconclusivos.
 - Testes e auditorias organizados em `modules/`; documentação consolidada e workflow `browser/audit test`. Regressão integrada do novo candidato pendente.
-- Regras Firebase e lockfile do navegador preservados. Residual R1 permanece conhecido. A aprovação não implica ausência total de defeitos nem eliminação da causa de toda rejeição inicial.
+- Ferramentas públicas de depuração removidas; coleta de eventos da auditoria por cliente, sem depender de botões ou área de transferência.
+- Regras Firebase preservadas; lockfile atualizado exclusivamente para remover a dependência de depuração. Residual R1 permanece conhecido. A aprovação não implica ausência total de defeitos nem eliminação da causa de toda rejeição inicial.
 
 
 ## v1.1.0 — 2026-12-01
