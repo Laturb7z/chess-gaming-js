@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Avalia posições em um Worker independente, sem interromper os lances do próprio Stockfish
 export function createEngineAssistance({ workerUrl, getPosition, playMove }) {

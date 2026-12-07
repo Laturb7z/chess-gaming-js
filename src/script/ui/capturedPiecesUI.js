@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Recebe os dados do histórico, sem modificar o estado da partida
 function renderCapturedPiecesUI(capturedPieces, whiteCaptures, blackCaptures) {

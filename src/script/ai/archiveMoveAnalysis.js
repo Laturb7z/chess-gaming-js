@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 import { getOpeningBookMoves } from './openingBook.js';
 import { classifyMove, classifyBrilliantSacrifice, classifyExcellentMove, classifyMissedChance, classifyBookMove, scoreToWinChance } from './moveFeedback.js';

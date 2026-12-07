@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Captura o estado atual da partida para permitir sua restauração
 export function captureGameState(state) {

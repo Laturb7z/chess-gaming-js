@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Controla o áudio do relógio durante o roque
 let castlingSoundPending = false;

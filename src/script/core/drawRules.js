@@ -1,9 +1,9 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
 
-// Rev17 — ver src/script/systems/onlineLobby.js para a explicação completa do mecanismo de
-// fingerprint de build (scripts/build-fingerprint.mjs). O formato de chave de posição definido
-// aqui é usado pela reconciliação/compactação da timeline online.
-export const BUILD_FINGERPRINT = '1aa4be5b682453eaf48e7d1c960c611c0c8a7aac1a641c932db442d0f64c3609';
+// Chess Gaming JS v1.1.1
+
+// Fingerprint próprio do módulo, gerado no empacotamento.
+export const BUILD_FINGERPRINT = '4ded3a8c66e05840f745a7c4b89293fa2ce28147adffb7f91abd8654ebf7c6a9';
 
 // Chave exata, sem hash: tabuleiro, turno, direitos de roque e en passant legal.
 export function compactPositionKey(state) {

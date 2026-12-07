@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.1 — Stability Update (candidata à release) — 2026-12-07
+
+### Estabilidade do PvP Online
+
+- Classificação de rejeição definitiva e publicação incerta; margens progressivas de 1500, 2250 e 2750 ms, condicionadas à integridade do estado remoto.
+- Compactação de estados, timeline e chaves de posição; identificação de builds mistos por fingerprint.
+- Reconciliação não destrutiva, restauração confirmada, limpeza de premove, bloqueio temporário e descarte de operações obsoletas. Publicações incertas não são republicadas automaticamente.
+- Relógio visual sincronizado durante bloqueio; exportação PGN restrita aos movimentos confirmados durante reconciliação; descarte de snapshots de rodadas antigas e contabilização correta de resultados terminais remotos validados.
+
+### Testes, auditoria e organização
+
+- Auditoria de navegador: 45/45 resultados consolidados na execução de referência, código de saída 0 e revisão independente favorável. Quatro resultados usam `controlled-fresh-handshake`; subexperimentos convencionais permanecem inconclusivos.
+- Testes e auditorias organizados em `modules/`; documentação consolidada e workflow `browser/audit test`. Regressão integrada do novo candidato pendente.
+- Regras Firebase e lockfile do navegador preservados. Residual R1 permanece conhecido. A aprovação não implica ausência total de defeitos nem eliminação da causa de toda rejeição inicial.
+
+
 ## v1.1.0 — 2026-12-01
 
 ### Segurança e estabilidade

@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Monta a notação SAN de um lance, incluindo capturas e desambiguação
 export function createSANBase(piece, newRow, newCol, isCapture, { getChessCoordinates, canMovePiece, getPieces }) {

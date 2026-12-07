@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 import { getChess960CastlingRights } from "../chess960/chess960Fen.js";
 import { getChessCoordinates } from "../utils/additional.js";

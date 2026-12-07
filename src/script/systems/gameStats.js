@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 const STATS_STORAGE_KEY = 'chess-game-statistics';
 const REGISTERED_GAMES_KEY = 'chess-game-registered-results';

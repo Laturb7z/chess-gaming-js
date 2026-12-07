@@ -1,6 +1,8 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
 
-// Gerencia a comunicação com a Engine para o funcionamento do Stockfish 
+// Chess Gaming JS v1.1.1
+
+// Gerencia a comunicação com a Engine para o funcionamento do Stockfish
 export function createChessAI({
   workerUrl,
   readyTimeout = 60000
@@ -226,7 +228,7 @@ export function createChessAI({
     if (initialized) send(`setoption name UCI_Chess960 value ${enabled}`);
   }
   
-  // Obtém o melhor lance calculado pela Engine do Stockfish 
+  // Obtém o melhor lance calculado pela Engine do Stockfish
   async function getBestMove({
     fen,
     moveTime = 500

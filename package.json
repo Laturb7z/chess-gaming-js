@@ -4,11 +4,14 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:quick && npm run test:extended",
-    "test:quick": "node tests/modules.mjs && node --test tests/regression.mjs && npm run test:security && node tests/online-timeline.mjs && node tests/position-key.mjs && node tests/initial-clock-rebase.mjs && node tests/retry-margin.mjs",
-    "test:security": "node tests/publication-gate.mjs && node tests/authoritative-clock.mjs && node tests/timeout-rules.mjs && node tests/premove-publication-regression.mjs && node tests/online-reconciliation.mjs",
-    "test:extended": "node tests/perft.mjs && node tests/validate.mjs",
-    "test:modules": "node tests/modules.mjs",
-    "test:emulator": "npm --prefix audit-emulator run audit"
+    "test:quick": "node modules/tests/modules.mjs && node --test modules/tests/regression.mjs && npm run test:security && node modules/tests/online-timeline.mjs && node modules/tests/position-key.mjs && node modules/tests/initial-clock-rebase.mjs && node modules/tests/retry-margin.mjs && node --test modules/tests/online-blocked-export-clock.mjs && npm run test:browser-unit",
+    "test:security": "node modules/tests/publication-gate.mjs && node modules/tests/authoritative-clock.mjs && node modules/tests/timeout-rules.mjs && node modules/tests/premove-publication-regression.mjs && node modules/tests/online-reconciliation.mjs",
+    "test:extended": "node modules/tests/perft.mjs && node modules/tests/validate.mjs",
+    "test:modules": "node modules/tests/modules.mjs",
+    "test:emulator": "npm --prefix modules/audit-emulator run audit",
+    "test:browser-unit": "node --test modules/audit-emulator/browser/safety.test.mjs modules/audit-emulator/browser/late.test.mjs",
+    "test:emulator:integrated": "npm --prefix modules/audit-emulator run audit:integrated",
+    "test:emulator:preflight": "npm --prefix modules/audit-emulator run audit:preflight"
   },
-  "version": "1.1.0"
+  "version": "1.1.1"
 }

@@ -1,9 +1,0 @@
-# Fases 5/6 — Fix1
-
-Base operacional: 37 PASS, 2 FAIL, 4 INCONCLUSIVE, 1 NOT_IMPLEMENTED, 1 NOT_EXECUTABLE (45 IDs distintos, código 1). Artefato SHA-256 186b47f398640f0a45ef448c20a75ebef90e1093276d206cedce98b96f1aeb0c.
-
-- CD-14 (C6-stale-round): `watch` aceitava `round !== observedRound`, inclusive redução de 1 para 0. O teste entregou efetivamente o snapshot antigo depois do ply 1 da rodada 1. A guarda de rodada obsoleta agora antecede todos os efeitos do snapshot não nulo na mesma assinatura. O controle de geração/sala continua intacto. O teste ampliado observa separadamente tabuleiro, histórico, estado remoto, eventos, armazenamento e continuidade. Não demonstra desordem espontânea do SDK.
-- D4-mate: sequência legal confirmada pelo validador independente; a causa do timeout integrado ainda é desconhecida. Instrumentação por meio-lance e etapa (clique, confirmação remota, sincronização, resultado, arquivo/PGN), com histórico, estado remoto resumido e eventos selecionados se houver falha. Nenhuma alteração no encerramento em produção.
-- C3.1: escrita/ACK reais correlacionados, classificação uncertain e desconexão observada; não houve reconexão observada na janela, o estado remoto chegou ao ply 2 com outcome abandon. C3.2, C3.3, B3 e C4.1-natural-advance continuam inconclusivos. C2 e C6-stale-publication permanecem pendentes. Este patch não altera esses testes nem presume que o abandono seja incorreto.
-
-Validação local: `npm run test:quick` exit 0; `node --test audit-emulator/browser/late.test.mjs audit-emulator/browser/safety.test.mjs` 9/9; `node --test tests/online-blocked-export-clock.mjs` 2/2. Fingerprint 600a9edad4b5048b73ba7265defd8fc121f15a755f7d13923ebc6816980029f8; duas cópias das regras e lockfile preservados. Apenas onlineLobby.js tem mudança funcional de produção; os outros quatro módulos críticos recebem somente o fingerprint novo. Não executado com Chromium/Emulator nesta entrega. Não declarar Fases 5/6 encerradas.

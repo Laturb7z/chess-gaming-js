@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Gerencia pré-movimentos consecutivos sem alterar o tabuleiro oficial
 export function createPremove({

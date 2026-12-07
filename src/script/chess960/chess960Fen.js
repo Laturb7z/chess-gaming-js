@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Interpreta direitos X-FEN/Shredder-FEN sem alterar o tabuleiro
 export function getChess960CastlingRights(at, flags) {

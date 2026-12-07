@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Gera a posição Scharnagl (0–959), 518 é a posição da variante clássica
 export function getChess960Position(index) {

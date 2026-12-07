@@ -1,3 +1,5 @@
+# Code Made By Laturb7z (Vitor Almeida)
+
 name: Browser audit — Phase 1
 on: workflow_dispatch
 permissions:
@@ -8,7 +10,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
-        working-directory: audit-emulator/browser
+        working-directory: modules/audit-emulator/browser
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +43,7 @@ jobs:
           cp package-lock.json artifacts/resolved-package-lock.json
       - name: Verify baseline
         working-directory: .
-        run: node scripts/build-fingerprint.mjs verify
+        run: node modules/scripts/build-fingerprint.mjs verify
       - name: Isolated browser and emulators
         shell: bash
         run: |
@@ -60,5 +62,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-audit-phase1
-          path: audit-emulator/browser/artifacts/
+          path: modules/audit-emulator/browser/artifacts/
           if-no-files-found: warn

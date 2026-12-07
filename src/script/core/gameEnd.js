@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 import {
   isCheck,
@@ -128,7 +130,7 @@ export function createGameEnd({
     updateDrawButton();
   }
   
-  // verificação do painel de desistência 
+  // verificação do painel de desistência
   function resignGame() {
     if (getGameOver()) return;
     

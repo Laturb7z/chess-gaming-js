@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 // Validador de lances sem DOM, usado no PvP online para que cada cliente confira os estados do adversário
 import { getChess960Position } from '../chess960/chess960.js';

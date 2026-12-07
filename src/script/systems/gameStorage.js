@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.1.1
 
 const SAVE_KEY = 'chess-gaming-js:save:v1';
 const DB_NAME = 'chess-gaming-js:active-save';
