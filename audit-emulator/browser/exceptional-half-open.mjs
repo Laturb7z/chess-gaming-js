@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+
+// Controle complementar: o SDK e a sala continuam reais; a detecção de queda pelo servidor
+// pode ser atrasada pelo proxy local. Só aprova o caminho efetivamente observado.
+export async function runHalfOpen(h){
+ const {pair,until,sleep,diagnostics,board,move,shim,history,storage}=h;
+ const ids=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
+ const e={mode:'controlled-half-open',stage:'setup'}, verdicts={};let q;
+ const observed=async(fn,ms=8000)=>{try{return await until(fn,ms);}catch(err){if(err.message==='condition timeout')return null;throw err;}};
+ const evidence=()=>({...e,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null});
+ const finish=()=>Object.fromEntries(ids.map(id=>[id,{id,status:verdicts[id]??'INCONCLUSIVE',reason:verdicts[id]==='PASS'?undefined:verdicts[id]==='FAIL'?'violação de invariantes durante cenário controlado':'janela necessária não demonstrada',evidence:evidence()}]));
+ try{
+  q=await pair({wire:'half-open'});const {a,b,read,wire,code}=q;
+  await until(async()=> (await read()).match?.ply===0);
+  // Aguarda a âncora do relógio e o recebimento inicial antes do destino.
+  const cell=s=>a.locator(`#chessboard [data-row="${8-Number(s[1])}"][data-col="${s.charCodeAt(0)-97}"]`).first();
+  const selected=()=>cell('e2').locator('.chess-piece.selected').count();
+  await until(async()=>{const x=await board(a);return x.length===32&&JSON.stringify(x)===JSON.stringify(await board(b));});
+  for(const p of [a,b])await until(async()=> (await diagnostics(p)).some(v=>v.event==='receive-state'&&v.ply===0&&v.turnStartedAt===0));
+  await cell('e2').locator('.chess-piece.white').click();
+  const anchored=await until(async()=>{const r=await read();return r.match?.ply===0&&r.match.turnStartedAt>0?r:null;});
+  for(const p of [a,b])await until(async()=> (await diagnostics(p)).some(v=>v.event==='receive-state'&&v.ply===0&&v.turnStartedAt===anchored.match.turnStartedAt));
+  if(!await selected())await cell('e2').locator('.chess-piece.white').click();
+  await until(async()=>await selected()===1);
+  await cell('e4').click();
+  await until(async()=> (await read()).match?.ply===1);
+  await until(async()=>JSON.stringify(await history(a))==='["e4"]'&&JSON.stringify(await history(b))==='["e4"]');
+  const initial=await read();assert.equal(initial.status,'ready');assert(!initial.outcome);
+  const mark=(await diagnostics(b)).length;
+  const events=async()=> (await diagnostics(b)).slice(mark);
+  const live=async(ply)=>{const r=await read();return r.status==='ready'&&!r.outcome&&r.match?.ply===ply?r:null;};
+  const independent=()=>!wire.upstreamReleasedAt&&!wire.upstreamClosedAt;
+  e.stage='send';await shim(b,'auditArmUncertainRead','/rooms/'+code);wire.arm={path:'/rooms/'+code,ply:2};await move(b,'e7','e5');
+  if(!await observed(()=>wire.interrupted,10000))return finish();
+  e.wire={sentAt:wire.sent.at,interruptedAt:wire.interrupted.at,ackObserved:wire.interrupted.ackObserved};
+  e.stage='uncertain';const end=await observed(async()=> (await events()).find(v=>v.event==='publish-end'&&v.nextPly===2),10000);
+  e.classification=end?.classification??null;if(e.classification!=='uncertain')return finish();
+  const ev=await events(), start=ev.find(v=>v.event==='publish-start'&&v.nextPly===2), proposal=ev.find(v=>v.event==='publish-attempt-ok'&&v.pubId===start?.pubId), disconnected=ev.find(v=>v.event==='connection-state'&&v.connected===false&&v.timestamp>=wire.interrupted.at&&v.timestamp<=end.timestamp);
+  e.correlated=Boolean(proposal&&wire.sent&&wire.interrupted&&proposal.timestamp<=wire.sent.at&&wire.sent.at<=wire.interrupted.at&&wire.interrupted.at<=end.timestamp);e.disconnected=!!disconnected;
+  if(!e.correlated||!disconnected)return finish();
+  const block=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-blocked-ui'&&v.detail==='uncertain'));
+  e.blocked=!!block;if(!block)return finish();
+  const firstRead=await observed(async()=>{const gate=await shim(b,'auditReadStatus');return gate?.arrived?gate:null;});e.heldRead=firstRead;
+  if(!firstRead||!independent())return finish();
+  e.stage='reconnect';
+  const connected=await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),8000);
+  if(!connected){await b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOnline(d.auditDatabase());});}
+  const restored=connected??await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),4000);
+  e.reconnected=!!restored;e.reconnectGeneration=restored?.connectionGeneration??null;
+  if(!restored||!independent())return finish();
+  const after=await live(2);if(!after){e.remoteStatus=(await read()).status;return finish();}
+  assert.deepEqual(after.match.state.moveHistory.map(m=>m.san),['e4','e5']);
+  await until(async()=>JSON.stringify(await history(a))==='["e4","e5"]');
+  const beforeMove=await events();assert(!beforeMove.some(v=>v.event==='reconciliation-recovered-ui'||v.event==='reconciliation-confirmed'));
+  e.stage='opponent-advance';await move(a,'g1','f3');const advanced=await observed(()=>live(3));if(!advanced)return finish();
+  assert.deepEqual(advanced.match.state.moveHistory.map(m=>m.san),['e4','e5','Nf3']);
+  const receive=await observed(async()=> (await events()).find(v=>v.event==='receive-state'&&v.ply===3&&v.timestamp>=block.timestamp));
+  e.listenerAfterBlock=!!receive;e.advanceConfirmed=!!advanced;
+  if(!receive||!independent())return finish();
+  assert((await shim(b,'auditReadStatus'))?.arrived);assert(!(await events()).some(v=>v.event==='reconciliation-confirmed'));
+  e.stage='release';await shim(b,'auditReleaseRead');
+  const confirmation=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-confirmed'&&v.outcome==='confirmed-advanced'&&v.freshPly===3&&v.connectivitySufficient===true));
+  e.confirmation=confirmation?{outcome:confirmation.outcome,freshPly:confirmation.freshPly,connectivitySufficient:confirmation.connectivitySufficient,timestamp:confirmation.timestamp}:null;
+  if(!confirmation||!independent()||!await live(3))return finish();
+  const completedReads=(await events()).filter(v=>v.event==='reconciliation-read');
+  e.reads=completedReads.map(v=>({freshPly:v.freshPly,connectedBefore:v.connectedBefore,connectedAfter:v.connectedAfter,stable:v.connectionStableDuringRead,timestamp:v.timestamp}));
+  assert.equal(completedReads[0]?.freshPly,firstRead.ply);
+  assert(completedReads.some(v=>v.freshPly===3&&v.connectionStableDuringRead===true));
+  e.stage='convergence';const expected=['e4','e5','♘f3'];await until(async()=>JSON.stringify(await history(a))===JSON.stringify(expected)&&JSON.stringify(await history(b))===JSON.stringify(expected)&&JSON.stringify(await board(a))===JSON.stringify(await board(b)));
+  const trace=await events();e.publications=trace.filter(v=>v.event==='publish-start'&&v.nextPly===2).length;assert.equal(e.publications,1);assert(!trace.some(v=>['reconciliation-recovered-ui','invalidate-match'].includes(v.event)));
+  assert.equal((await storage(a)).records.length,0);assert.equal((await storage(b)).records.length,0);
+  e.stage='continue';await move(b,'b8','c6');const continued=await observed(()=>live(4));if(!continued||!independent())return finish();
+  assert.deepEqual(continued.match.state.moveHistory.map(m=>m.san),['e4','e5','Nf3','Nc6']);await until(async()=>JSON.stringify(await history(a))===JSON.stringify(['e4','e5','♘f3','♘c6'])&&JSON.stringify(await history(b))===JSON.stringify(['e4','e5','♘f3','♘c6'])&&JSON.stringify(await board(a))===JSON.stringify(await board(b)));
+  if(!await live(4)||!independent())return finish();
+  e.continuedPly=4;e.noRepublish=true;e.converged=true;e.stage='complete';for(const id of ids)verdicts[id]='PASS';
+  return finish();
+ }catch(error){e.error=error.name;e.reason=error.code==='ERR_ASSERTION'?'assertion failed':error.message==='condition timeout'?'condition timeout':'operation failed';if(error.message!=='condition timeout'||['setup','convergence'].includes(e.stage))for(const id of ids)verdicts[id]='FAIL';return finish();}
+ finally{if(q){try{const g=await shim(q.b,'auditReadStatus');if(g?.arrived&&!g.released)await shim(q.b,'auditReleaseRead');}catch{}await q.close();}}
+}

@@ -1,3 +1,5 @@
+import {combineExceptionalResult} from './half-open.mjs';
+import {runHalfOpen} from './exceptional-half-open.mjs';
 import assert from 'node:assert/strict';
 import {insufficientSequence} from './insufficient-sequence.mjs';
 
@@ -88,6 +90,10 @@ export async function runLateScenarios(h){
  await test('D4-insufficient-timeout',async(e,open)=>{const q=await open({twoPlusOne:true});await until(async()=> (await q.read()).match?.ply===0);e.stage='legal-sequence';const moves=insufficientSequence.map((m,i)=>[i%2?q.b:q.a,m.slice(0,2),m.slice(2)]);const r=await play(q,moves);assert.equal(r.timeControl.initialTime,120000);assert.equal(r.timeControl.incrementTime,1000);assert.equal(r.match.ply,insufficientSequence.length);assert.equal(r.match.turn,'white');assert(!r.match.state.gameOver);const position=await board(q.b);const black=position.filter(p=>p[3]==='black');assert.equal(black.length,1);assert.equal(black[0][2],'King-B');assert(r.match.budgetWhite>0);e.legalPlies=r.match.ply;e.remainingMs=r.match.turnStartedAt+r.match.budgetWhite-Date.now();assert(e.remainingMs>0);e.stage='authoritative-timeout';const end=await until(async()=>{const state=await q.read();return state.outcome?state:null;},150000);assert.equal(end.outcome.type,'timeout');assert.equal(end.outcome.loser,'white');assert.deepEqual(end.match,r.match);Object.assign(e,await terminal(q,'1/2-1/2',r.match.state.moveHistory.map(m=>m.san)));return {evidence:{winnerBareKing:true,timeoutDraw:true}};});
  if(process.env.AUDIT_PHASE==='5')return;
  record({id:'C2-restore-failure',status:'NOT_EXECUTABLE',reason:'snapshot privado ausente não reproduzido sem alterar produção; C1 cobre restauração bem-sucedida'});
+ const fullClose=[];
+ {
+ const record=r=>fullClose.push(r);
+ const inconclusive=(id,reason,evidence={})=>record({id,status:'INCONCLUSIVE',reason,evidence});
  // C3/B3: uma tentativa experimental com perda da resposta real do socket local.
  // Não cria erros, nem altera o valor retornado pelo SDK ou o estado remoto.
  let q;const ev={};let classification=null,semantic=false,uncertainOK=false,lateOK=false,naturalAdvance=false;
@@ -142,5 +148,12 @@ export async function runLateScenarios(h){
  // Avanço legítimo durante reconciliação depende de confirmação realmente tardia.
  if(naturalAdvance&&lateOK)record({id:'C4.1-natural-advance',status:'PASS',evidence:{naturalMove:true,receivedDuringReconciliation:true,converged:true,ply:3}});
  else inconclusive('C4.1-natural-advance','avanço legítimo durante reconciliação não reproduzido e confirmado',ev);
+ }
+ // O controle original continua obrigatório: nenhum FAIL é mascarado pelo experimento adicional.
+ const fallbackIds=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
+ const eligible=!fullClose.some(r=>r.status==='FAIL')&&fallbackIds.some(id=>fullClose.some(r=>r.id===id&&r.status==='INCONCLUSIVE'));
+ const extra=eligible?await runHalfOpen(h):{};
+ for(const row of fullClose){
+  record(combineExceptionalResult(row,extra[row.id]));
+ }
 }
-

@@ -78,3 +78,34 @@ test('C2: snapshot ausente impede restauração e mantém bloqueio; snapshot con
  const events=[];const branch={uncertain:false,onlinePendingResult:{},onlineSide:'black',onlinePly:1,instrumentLog(){},restoreLastConfirmedOnlineState:()=>false,blockOnlineSync:(...args)=>events.push(args),clearOnlineSyncBlock:()=>assert.fail('bloqueio liberado'),syncAuthoritativeOnlineClock:()=>assert.fail('sincronização indevida'),verdict:{fresh:{match:{}}}};
  runInNewContext(fragment,branch);assert.deepEqual(events,[['sincronizacao-impossivel','falha-na-restauracao']]);
 });
+
+import {attachHalfOpen} from './half-open.mjs';
+test('transporte half-open: somente ACK correlacionado interrompe navegador; servidor fecha com limite',()=>{
+ const make=()=>({sent:[],closed:0,onMessage(fn){this.message=fn;},onClose(fn){this.closedHandler=fn;},send(v){this.sent.push(v);},close(){this.closed++;this.closedHandler?.();}});
+ const client=make(),server=make(),wire={arm:{path:'/rooms/ABC123',ply:2}};let callback,delay;let time=100;
+ attachHalfOpen(client,server,wire,()=>false,{now:()=>++time,schedule:(fn,ms)=>{callback=fn;delay=ms;return 1;},cancel:()=>{}});
+ const msg=d=>JSON.stringify({t:'d',d});
+ const sent=msg({a:'p',r:5,b:{p:'/rooms/ABC123',d:{match:{ply:2}}}});
+ client.message(sent);assert.deepEqual(server.sent,[sent]);assert.equal(wire.sent.request,5);
+ const unrelated=msg({r:4,b:{s:'ok'}});server.message(unrelated);assert.deepEqual(client.sent,[unrelated]);
+ server.message(msg({r:5,b:{s:'ok'}}));assert.equal(client.closed,1);assert.equal(server.closed,0);assert.equal(delay,35000);assert.equal(wire.interrupted.ackObserved,true);
+ server.message(msg({a:'d',b:{p:'/rooms/ABC123'}}));assert.deepEqual(client.sent,[unrelated]);
+ callback();assert.equal(server.closed,1);wire.release();assert.equal(server.closed,1);assert(wire.upstreamReleasedAt);
+});
+test('transporte half-open: fechamento normal e violação não mantêm socket aberto',()=>{
+ const make=()=>({closed:0,onMessage(fn){this.message=fn;},onClose(fn){this.closedHandler=fn;},send(){},close(){if(this.closed++)return;this.closedHandler?.();}});
+ let client=make(),server=make();attachHalfOpen(client,server,{},()=>false);client.close();assert.equal(server.closed,1);
+ client=make();server=make();attachHalfOpen(client,server,{},()=>true);client.message('{}');assert.equal(server.closed,1);assert(client.closed>=1);
+});
+
+import {combineExceptionalResult} from './half-open.mjs';
+test('controle complementar conserva FAIL, registra escopo e nunca converte resultado ausente em PASS',()=>{
+ const row=status=>({id:'B3-browser',status,evidence:{mode:'full-close'}});
+ const alternative=status=>({id:'B3-browser',status,evidence:{mode:'controlled-half-open'}});
+ assert.equal(combineExceptionalResult(row('FAIL'),alternative('PASS')).status,'FAIL');
+ assert.equal(combineExceptionalResult(row('PASS'),alternative('FAIL')).status,'FAIL');
+ assert.equal(combineExceptionalResult(row('INCONCLUSIVE'),undefined).status,'INCONCLUSIVE');
+ assert.equal(combineExceptionalResult(row('INCONCLUSIVE'),alternative('INCONCLUSIVE')).status,'INCONCLUSIVE');
+ const result=combineExceptionalResult(row('INCONCLUSIVE'),alternative('PASS'));
+ assert.equal(result.status,'PASS');assert.equal(result.evidence.fullCloseStatus,'INCONCLUSIVE');assert.equal(result.evidence.approvalScope,'controlled-half-open');
+});
