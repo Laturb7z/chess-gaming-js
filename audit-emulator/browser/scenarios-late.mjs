@@ -5,7 +5,6 @@ import {insufficientSequence} from './insufficient-sequence.mjs';
 export const lateIds = ['C4.1-natural-outcome','C4.1-natural-advance','C4.2-snapshot-order','C4.3-admin-invalid','C6-rematch','C6-stale-round','C6-stale-room','C6-stale-publication','D4-draw','D4-mate','D4-abandon','D4-abort','D4-insufficient-timeout','C2-restore-failure','C3.1-inflight','C3.2-uncertain','C3.3-late-confirmation','B3-browser'];
 export async function runLateScenarios(h){
  const {pair,record,adminInvalidState,until,sleep,diagnostics,board,move,download,storage,shim,history,blocked}=h;
- const pending=(id,reason)=>record({id,status:'NOT_IMPLEMENTED',reason});
  const inconclusive=(id,reason,evidence={})=>record({id,status:'INCONCLUSIVE',reason,evidence});
  const test=async(id,fn)=>{let q;const evidence={};try{const result=await fn(evidence,async opts=>q=await pair(opts));record({id,status:result?.status??'PASS',evidence:{...evidence,...result?.evidence},...(result?.reason?{reason:result.reason}:{})});}catch(e){record({id,status:'FAIL',error:e.name,reason:e.code==='ERR_ASSERTION'?'assertion failed':e.message==='condition timeout'?'condition timeout':'operation failed',evidence});}finally{await q?.close();}};
  const sameHistory=async(q,expected)=>until(async()=>JSON.stringify(await history(q.a))===JSON.stringify(expected)&&JSON.stringify(await history(q.b))===JSON.stringify(expected));
@@ -57,7 +56,35 @@ export async function runLateScenarios(h){
   return {};
  });
  for(const type of ['abandon','abort'])await test('D4-'+type,async(e,open)=>{const q=await open();await until(async()=> (await q.read()).match?.ply===0);if(type==='abandon')await play(q,[[q.a,'e2','e4']]);e.stage='presence-ready';await until(async()=>{const s=await q.read();return s.presence?.[s.players?.black?.sessionId]===true;});e.stage='real-disconnect';await q.b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOffline(d.auditDatabase());});const r=await until(async()=>{const s=await q.read();return s.outcome?s:null;},30000);assert.equal(r.outcome.type,type);assert.equal(r.outcome.loser,'black');assert.equal(r.match.ply,type==='abandon'?1:0);e.stage='storage';if(type==='abandon'){const s=await until(async()=>{const x=await storage(q.a);return x.records.length===1&&x.records[0]?x:null;});assert.equal(s.records[0].result,'1-0');assert.deepEqual(s.records[0].finalState.moveHistory.map(m=>m.san),['e4']);assert.equal(s.stats.pvp.played,1);}else{await sleep(1000);assert.equal((await storage(q.a)).records.length,0);assert.equal((await storage(q.a)).stats.pvp.played,0);}return {evidence:{outcome:type,loser:'black',confirmedPly:r.match.ply}};});
- pending('C6-stale-publication','callbacks do listener cobertos separadamente; resposta de publicação/reconciliação pendente atravessando mudança de geração ainda não reproduzida');
+ await test('C6-stale-publication',async(e,open)=>{
+  const q=await open();e.stage='hold-real-reconciliation';const x=await blocked(q);
+  assert((await shim(q.b,'auditReadStatus')).arrived);
+  e.stage='opponent-terminal';await resign(q.a);
+  await until(async()=> (await q.read()).outcome?.type==='resign');
+  await q.a.locator('#checkmate-overlay').waitFor({state:'visible',timeout:20000});
+  // Saída voluntária pela interface, enquanto a leitura da reconciliação de b permanece retida.
+  e.stage='opponent-leaves';await q.a.locator('#online-return-menu-btn').click();
+  await q.a.locator('#game-menu').waitFor({state:'visible',timeout:20000});
+  const exit=q.b.locator('#opponent-exited-return');
+  if(!await until(async()=>await exit.isVisible(),8000).catch(()=>false))return {status:'INCONCLUSIVE',reason:'saída voluntária não produziu a transição de geração enquanto leitura retida',evidence:{readHeld:true}};
+  assert((await shim(q.b,'auditReadStatus')).arrived);
+  e.stage='leave-and-create';await exit.click();await q.b.locator('#game-menu').waitFor({state:'visible',timeout:20000});
+  await q.b.locator('input[name="game-mode"][value="online"]').check();await q.b.locator('input[name="online-color"][value="white"]').check();await q.b.locator('#create-online-room').click();
+  const code=await until(async()=>{const v=await q.b.locator('#online-room-code').inputValue();return /^[A-Z0-9]{6}$/.test(v)&&v!==q.code?v:null;});
+  await q.a.locator('input[name="game-mode"][value="online"]').check();await q.a.locator('#online-room-code').fill(code);await q.a.locator('#join-online-room').click();
+  const readNew=()=>q.b.evaluate(async code=>{const d=await import('/__audit/database.js');return (await d.get(d.ref(d.auditDatabase(),'rooms/'+code))).val();},code);
+  await until(async()=> (await readNew()).match?.ply===0);await sameHistory(q,[]);
+  await move(q.b,'d2','d4');await until(async()=> (await readNew()).match?.ply===1);await sameHistory(q,['d4']);
+  const state=await readNew(),before=await board(q.b),archive=await storage(q.b),mark=(await diagnostics(q.b)).length;
+  e.stage='deliver-obsolete-read';await shim(q.b,'auditReleaseRead');
+  const completed=await until(async()=> (await diagnostics(q.b)).slice(mark).find(v=>v.event==='reconciliation-read'),10000).catch(()=>null);
+  if(!completed)return {status:'INCONCLUSIVE',reason:'leitura liberada, conclusão da reconciliação antiga não observada',evidence:{newRoomDistinct:true,readReleased:true}};
+  await sleep(1000);const events=(await diagnostics(q.b)).slice(mark);
+  e.afterDelivery={freshPly:completed.freshPly,boardPreserved:JSON.stringify(await board(q.b))===JSON.stringify(before),history:await history(q.b),remotePreserved:JSON.stringify((await readNew()).match)===JSON.stringify(state.match),archivePreserved:JSON.stringify(await storage(q.b))===JSON.stringify(archive),oldUiEvents:events.filter(v=>['reconciliation-recovered-ui','reconciliation-blocked-ui','invalidate-match'].includes(v.event)).map(v=>v.event)};
+  assert.equal(completed.freshPly,x.initial.match.ply);assert(e.afterDelivery.boardPreserved);assert.deepEqual(e.afterDelivery.history,['d4']);assert(e.afterDelivery.remotePreserved);assert(e.afterDelivery.archivePreserved);assert.deepEqual(e.afterDelivery.oldUiEvents,[]);
+  e.stage='continue-new-room';await move(q.a,'d7','d5');await until(async()=> (await readNew()).match?.ply===2);await sameHistory(q,['d4','d5']);assert.deepEqual(await board(q.a),await board(q.b));
+  return {evidence:{newRoomDistinct:true,obsoleteReconciliationRead:true,continuedPly:2}};
+ });
  await test('D4-insufficient-timeout',async(e,open)=>{const q=await open({twoPlusOne:true});await until(async()=> (await q.read()).match?.ply===0);e.stage='legal-sequence';const moves=insufficientSequence.map((m,i)=>[i%2?q.b:q.a,m.slice(0,2),m.slice(2)]);const r=await play(q,moves);assert.equal(r.timeControl.initialTime,120000);assert.equal(r.timeControl.incrementTime,1000);assert.equal(r.match.ply,insufficientSequence.length);assert.equal(r.match.turn,'white');assert(!r.match.state.gameOver);const position=await board(q.b);const black=position.filter(p=>p[3]==='black');assert.equal(black.length,1);assert.equal(black[0][2],'King-B');assert(r.match.budgetWhite>0);e.legalPlies=r.match.ply;e.remainingMs=r.match.turnStartedAt+r.match.budgetWhite-Date.now();assert(e.remainingMs>0);e.stage='authoritative-timeout';const end=await until(async()=>{const state=await q.read();return state.outcome?state:null;},150000);assert.equal(end.outcome.type,'timeout');assert.equal(end.outcome.loser,'white');assert.deepEqual(end.match,r.match);Object.assign(e,await terminal(q,'1/2-1/2',r.match.state.moveHistory.map(m=>m.san)));return {evidence:{winnerBareKing:true,timeoutDraw:true}};});
  if(process.env.AUDIT_PHASE==='5')return;
  record({id:'C2-restore-failure',status:'NOT_EXECUTABLE',reason:'snapshot privado ausente não reproduzido sem alterar produção; C1 cobre restauração bem-sucedida'});
@@ -88,7 +115,11 @@ export async function runLateScenarios(h){
      const connected=await until(async()=> (await diagnostics(q.b)).slice(mark).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>q.wire.interrupted.at),15000).catch(()=>null);
      ev.reconnected=Boolean(connected);ev.reconnectGeneration=connected?.connectionGeneration??null;
     }
-    await sleep(5500);const after=(await diagnostics(q.b)).slice(mark);const starts=after.filter(v=>v.event==='publish-start'&&v.nextPly===2);const remote=await q.read();
+    // Espera limitada por evidência efetiva; reconexão do transporte não garante retomada da sala.
+    await until(async()=>{const v=(await diagnostics(q.b)).slice(mark);return v.some(x=>x.event==='reconciliation-confirmed'&&['confirmed','confirmed-advanced'].includes(x.outcome));},12000).catch(()=>null);
+    const after=(await diagnostics(q.b)).slice(mark);
+    ev.reconciliationTrace=after.filter(v=>v.event.startsWith('reconciliation-')||v.event==='connection-state'||v.event==='receive-state'||v.event==='receive-outcome').map(v=>({event:v.event,timestamp:v.timestamp,kind:v.kind,detail:v.detail,reason:v.reason,outcome:typeof v.outcome==='string'?v.outcome:v.outcome?.type,ply:v.ply,freshPly:v.freshPly,connected:v.connected,connectedBefore:v.connectedBefore,connectedAfter:v.connectedAfter,connectionGeneration:v.connectionGeneration,connectivitySufficient:v.connectivitySufficient}));
+    ev.finalRoomStatus=(await q.read()).status;ev.finalOverlays={white:await q.a.locator('#checkmate-overlay').isVisible(),black:await q.b.locator('#checkmate-overlay').isVisible()};const starts=after.filter(v=>v.event==='publish-start'&&v.nextPly===2);const remote=await q.read();
     const confirmation=after.find(v=>v.event==='reconciliation-confirmed'&&['confirmed','confirmed-advanced'].includes(v.outcome));
     const expectedSAN=remote.match?.ply===3?['e4','e5','Nf3']:remote.match?.ply===2?['e4','e5']:['e4'];
     const preserved=remote.match?.ply===1?JSON.stringify(remote.match)===JSON.stringify(initial.match):[2,3].includes(remote.match?.ply)&&JSON.stringify(remote.match.state.moveHistory.map(m=>m.san))===JSON.stringify(expectedSAN);

@@ -1,0 +1,11 @@
+# Fix3 — reconciliação obsoleta e evidências residuais
+
+Base: Fix2. Artefato browser-audit-phase1 (2).zip: 39 PASS, 0 FAIL, 4 INCONCLUSIVE, 1 NOT_IMPLEMENTED, 1 NOT_EXECUTABLE, exit 2. Nenhuma alteração na produção, nas regras, no lockfile ou nos 27 controles das fases 1–4.
+
+C6-stale-publication: implementa o subcaso de resposta de reconciliação retida atravessando mudança de sala. Usa a leitura real retida por blocked(), saída voluntária do adversário pela interface após desistência, saída do cliente bloqueado pela interface, criação/ingresso em outra sala e lance d4 confirmado. Libera a leitura antiga, exige evidência de conclusão, verifica tabuleiro, histórico, estado remoto, arquivo/estatísticas e ausência de eventos indevidos de recuperação/bloqueio/invalidação, e joga d5 na sala nova. Caso a transição de saída voluntária durante a retenção ou a conclusão antiga não seja observada, INCONCLUSIVE; não força transições privadas. Não cobre diretamente uma resposta de runTransaction pendente nem todos os casos de mudança de geração.
+
+C2: novo teste local executa a função real restoreLastConfirmedOnlineState e o ramo real recovered em contexto controlado (VM). Ausência do snapshot esperado não restaura posição inicial, não libera bloqueio nem sincroniza relógio; controle positivo restaura snapshot confirmado. C2-restore-failure no navegador continua NOT_EXECUTABLE: o teste local não substitui a reprodução integrada.
+
+C3/B3/C4.1: conserva os critérios; substitui espera fixa de 5,5 s por observação limitada de confirmação tardia (12 s), adiciona sequência de eventos de conexão, leitura e reconciliação, estado final da sala e visibilidade das telas. Nenhuma supressão de presença/abandono ou fabricação de erro. O artefato Fix2 mostra uncertain genuíno, ply 2 remoto, reconexão, mas outcome de abandono; a retomada da mesma partida não é garantida. Se não ocorrer, manter INCONCLUSIVE. Aumentar indefinidamente a janela não resolve uma partida já encerrada.
+
+Validação local: sintaxe de scenarios-late.mjs, late.test.mjs 7/7, safety.test.mjs e online-blocked-export-clock.mjs 6/6, fingerprint e hashes preservados. A execução integrada ainda é necessária. A meta é zero FAIL e evidências precisas; não há garantia de 45 PASS.

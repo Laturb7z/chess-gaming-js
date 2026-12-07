@@ -62,3 +62,19 @@ test('D4: consolidação do resultado remoto exige posição terminal validada e
   ctx.resultRegistered=false;runInNewContext(fragment,{...ctx,...overrides});assert.deepEqual(calls,['0-1']);
  }
 });
+
+// C2: executa a função real de restauração e o ramo real de recuperação com contexto controlado.
+// Não substitui a cobertura de navegador: nenhum snapshot privado é removido no jogo real.
+test('C2: snapshot ausente impede restauração e mantém bloqueio; snapshot confirmado restaura',()=>{
+ const source=readFileSync(new URL('../../src/script/chess-game.js',import.meta.url),'utf8');
+ const start=source.indexOf('  function restoreLastConfirmedOnlineState() {');
+ const end=source.indexOf('\n  }',start)+4;assert(start>=0&&end>start);
+ const calls=[];const ctx={onlinePly:1,onlineReplaySnapshots:[{moveHistory:[]}],restoreGameState:s=>calls.push(s),structuredClone,console:{error(){}}};
+ const restore=runInNewContext(source.slice(start,end)+'\nrestoreLastConfirmedOnlineState;',ctx);
+ assert.equal(restore(),false);assert.equal(calls.length,0);
+ ctx.onlineReplaySnapshots.push({moveHistory:[{san:'e4'}]});assert.equal(restore(),true);assert.equal(calls.length,1);assert.equal(calls[0].moveHistory[0].san,'e4');
+ const a=source.indexOf("      case 'recovered': {");const b=source.indexOf("      case 'timeout': {",a);assert(a>=0&&b>a);
+ const fragment='(function(){switch("recovered"){'+source.slice(a,b)+'}})()';
+ const events=[];const branch={uncertain:false,onlinePendingResult:{},onlineSide:'black',onlinePly:1,instrumentLog(){},restoreLastConfirmedOnlineState:()=>false,blockOnlineSync:(...args)=>events.push(args),clearOnlineSyncBlock:()=>assert.fail('bloqueio liberado'),syncAuthoritativeOnlineClock:()=>assert.fail('sincronização indevida'),verdict:{fresh:{match:{}}}};
+ runInNewContext(fragment,branch);assert.deepEqual(events,[['sincronizacao-impossivel','falha-na-restauracao']]);
+});
