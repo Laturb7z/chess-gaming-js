@@ -1,3 +1,4 @@
+import {armRestoreFault} from './restore-fault.mjs';
 import {combineExceptionalResult} from './half-open.mjs';
 import {runHalfOpen} from './exceptional-half-open.mjs';
 import assert from 'node:assert/strict';
@@ -89,7 +90,21 @@ export async function runLateScenarios(h){
  });
  await test('D4-insufficient-timeout',async(e,open)=>{const q=await open({twoPlusOne:true});await until(async()=> (await q.read()).match?.ply===0);e.stage='legal-sequence';const moves=insufficientSequence.map((m,i)=>[i%2?q.b:q.a,m.slice(0,2),m.slice(2)]);const r=await play(q,moves);assert.equal(r.timeControl.initialTime,120000);assert.equal(r.timeControl.incrementTime,1000);assert.equal(r.match.ply,insufficientSequence.length);assert.equal(r.match.turn,'white');assert(!r.match.state.gameOver);const position=await board(q.b);const black=position.filter(p=>p[3]==='black');assert.equal(black.length,1);assert.equal(black[0][2],'King-B');assert(r.match.budgetWhite>0);e.legalPlies=r.match.ply;e.remainingMs=r.match.turnStartedAt+r.match.budgetWhite-Date.now();assert(e.remainingMs>0);e.stage='authoritative-timeout';const end=await until(async()=>{const state=await q.read();return state.outcome?state:null;},150000);assert.equal(end.outcome.type,'timeout');assert.equal(end.outcome.loser,'white');assert.deepEqual(end.match,r.match);Object.assign(e,await terminal(q,'1/2-1/2',r.match.state.moveHistory.map(m=>m.san)));return {evidence:{winnerBareKing:true,timeoutDraw:true}};});
  if(process.env.AUDIT_PHASE==='5')return;
- record({id:'C2-restore-failure',status:'NOT_EXECUTABLE',reason:'snapshot privado ausente não reproduzido sem alterar produção; C1 cobre restauração bem-sucedida'});
+ await test('C2-restore-failure',async(e,open)=>{
+  const q=await open({premove:true});e.scope='controlled-local-snapshot-removal-cdp';e.stage='blocked';const x=await blocked(q);let fault;
+  try{
+   e.stage='arm-debugger';fault=await armRestoreFault(q.b);
+   e.stage='release-read';await shim(q.b,'auditReleaseRead');
+   const events=async()=> (await diagnostics(q.b)).slice(x.mark);
+   e.stage='restore-failure';await until(async()=>{const hit=await fault.status();if(hit)e.injection=hit;return hit&&(await events()).some(v=>v.event==='reconciliation-blocked-ui'&&v.detail==='falha-na-restauracao');});
+   e.injection=await fault.status();assert.deepEqual(e.injection,{targetPly:1,count:1,removed:1,remaining:0});
+   const trace=await events();assert(trace.some(v=>v.event==='reconciliation-restore-start'&&v.reason==='recovered'));assert(trace.some(v=>v.event==='reconciliation-restore-end'&&v.restored===false));assert(!trace.some(v=>v.event==='reconciliation-recovered-ui'));
+   e.stage='blocked-interaction';const mark=trace.length;const before=await board(q.b);assert.deepEqual(before,x.optimistic);assert.notDeepEqual(before,x.confirmed);
+   await move(q.b,'d7','d5');await move(q.b,'g8','f6');await sleep(750);
+   e.remotePreserved=JSON.stringify((await q.read()).match)===JSON.stringify(x.initial.match);assert(e.remotePreserved);assert.deepEqual(await board(q.b),before);assert.equal(await q.b.locator('.premove-visual-piece').count(),0);assert(!(await events()).slice(mark).some(v=>v.event==='publish-start'||v.event==='reconciliation-recovered-ui'));
+   e.stage='storage';assert.equal((await storage(q.b)).records.length,0);assert.equal((await storage(q.a)).records.length,0);assert(!(await q.b.locator('#checkmate-overlay').isVisible()));e.blockPreserved=true;e.noRepublish=true;
+  }finally{await fault?.close();}
+ });
  const fullClose=[];
  {
  const record=r=>fullClose.push(r);

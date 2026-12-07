@@ -109,3 +109,31 @@ test('controle complementar conserva FAIL, registra escopo e nunca converte resu
  const result=combineExceptionalResult(row('INCONCLUSIVE'),alternative('PASS'));
  assert.equal(result.status,'PASS');assert.equal(result.evidence.fullCloseStatus,'INCONCLUSIVE');assert.equal(result.evidence.approvalScope,'controlled-half-open');
 });
+
+import {attachIndependentTransport} from './independent-transport.mjs';
+import {restorationLine} from './restore-fault.mjs';
+test('transporte Node independente: valida destino, preserva upstream após ACK e limpa recursos',()=>{
+ const old=process.env.BROWSER_AUDIT_ISOLATED;process.env.BROWSER_AUDIT_ISOLATED='1';
+ class FakeSocket extends EventTarget {
+  constructor(url){super();this.url=url;this.sent=[];this.closed=0;FakeSocket.last=this;}
+  send(raw){this.sent.push(raw);}
+  close(){this.closed++;this.dispatchEvent(new Event('close'));}
+  message(data){this.dispatchEvent(new MessageEvent('message',{data}));}
+ }
+ const client={sent:[],closed:0,onMessage(fn){this.message=fn;},onClose(fn){this.closedHandler=fn;},send(raw){this.sent.push(raw);},close(){this.closed++;this.closedHandler?.();}};
+ const wire={arm:{path:'/rooms/ABC123',ply:2}};
+ try{
+  assert.throws(()=>attachIndependentTransport(client,'ws://external.invalid/',wire,()=>false,{Socket:FakeSocket}));
+  attachIndependentTransport(client,'ws://127.0.0.1:9000/.ws?ns=demo-chess-audit&v=5',wire,()=>false,{Socket:FakeSocket});
+  const socket=FakeSocket.last;const msg=d=>JSON.stringify({t:'d',d});
+  const write=msg({a:'p',r:5,b:{p:'/rooms/ABC123',d:{match:{ply:2}}}});
+  client.message(write);assert.deepEqual(socket.sent,[]);socket.dispatchEvent(new Event('open'));assert.deepEqual(socket.sent,[write]);
+  const other=msg({r:4,b:{s:'ok'}});socket.message(other);assert.deepEqual(client.sent,[other]);
+  socket.message(msg({r:5,b:{s:'ok'}}));assert.equal(client.closed,1);assert.equal(socket.closed,0);assert.equal(wire.independentOpened,1);assert(wire.interrupted.ackObserved);
+  socket.message(other);assert.deepEqual(client.sent,[other]);wire.release();assert.equal(socket.closed,1);wire.dispose();assert.equal(socket.closed,1);assert.equal(wire.disposers.size,0);
+ }finally{wire.dispose?.();if(old===undefined)delete process.env.BROWSER_AUDIT_ISOLATED;else process.env.BROWSER_AUDIT_ISOLATED=old;}
+});
+test('C2: breakpoint identificado de forma exclusiva no corpo real de restauração',()=>{
+ const source=readFileSync(new URL('../../src/script/chess-game.js',import.meta.url),'utf8');const line=restorationLine(source);
+ assert(source.split('\n')[line].includes('onlineReplaySnapshots.find'));assert.throws(()=>restorationLine(source.replace('function restoreLastConfirmedOnlineState() {','function renamed() {')));
+});

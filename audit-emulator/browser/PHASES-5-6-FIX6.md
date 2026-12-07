@@ -1,0 +1,17 @@
+# Fix6 — transporte independente e falha de restauração integrada
+
+Base: Review Final Fix4 + Fix5, artefato Fix5 com 40 PASS, 0 FAIL, 4 INCONCLUSIVE e 1 NOT_EXECUTABLE. A alternativa Playwright half-open da Fix5 perdeu o upstream prematuramente. A causa exata desse fechamento não foi demonstrada.
+
+## Transporte
+
+A rota Playwright do controle complementar não chama connectToServer. Em vez disso, um WebSocket nativo do Node conecta-se ao endpoint local previamente autorizado (127.0.0.1:9000, namespace demo-chess-audit), dentro do namespace de rede isolado já obrigatório. Não há servidor de escuta adicional, alteração do SDK, alteração de dependências ou acesso remoto. O proxy retransmite as mensagens originais; o mecanismo half-open existente correlaciona o pedido real e sua resposta, fecha somente o lado navegador e retém o upstream independente por até 35 s. A fila inicial tem limite de 2 MiB e handshake de 5 s. O encerramento do cenário libera o upstream retido e fecha os demais sockets independentes. O teste original full-close e a lógica de combinação não foram removidos. O relatório registra abertura independente e erros de transporte. Se o SDK ou emulador encerrar o upstream, a cobertura complementar continua condicional. Nenhum erro de transação é fabricado; não se suprime onDisconnect nem se escreve presença por fora do cliente.
+
+C3.2, C3.3, B3, C4.1 continuam exigindo todas as evidências da Fix5, incluindo publicação uncertain, avanço legítimo, leitura posterior estável, confirmação tardia e continuidade. Uma aprovação complementar tem escopo controlled-half-open e não comprova retomada após desconexão completa. Não se altera o significado de FAIL/INCONCLUSIVE do consolidador.
+
+## C2
+
+Novo cenário integrado exclusivamente em sala local dedicada, via Chromium CDP. O teste usa o mesmo fluxo de rejeições reais e leitura retida de C1. Arma um breakpoint de execução na linha real de busca de snapshot de restoreLastConfirmedOnlineState, condicionado ao ply 1. Após confirmar que o breakpoint está no corpo esperado, retira somente o snapshot confirmado desse ply do array privado em memória do cliente de teste, uma única vez, e retoma a execução original. A injeção registra a quantidade antes/depois. Nenhuma função é substituída; não se força o retorno, não se altera o código servido, não se modifica estado remoto. A produção continua executando a lógica real de falha de restauração. Exige restore-start/recovered, restore-end false, bloqueio falha-na-restauracao, ausência de recovered-ui, tabuleiro otimista preservado sem retorno indevido ao início, clique/premove impedidos, nenhuma publicação adicional, match remoto intacto, nenhum arquivamento e nenhuma tela de encerramento indevida. O debugger é desarmado ao final; a sala e o contexto são descartados. Este é um teste de injeção controlada de falha interna, não uma reprodução natural de perda do snapshot. O teste local existente continua obrigatório e C1 é o controle positivo independente.
+
+## Validação e limites
+
+Testes locais de transporte usam sockets simulados, não Firebase nem Chromium. A localização do breakpoint é testada sobre o código real; sua resolução e injeção em Chromium dependem da execução integrada. O transporte independente e a injeção CDP ainda não foram exercitados em ambiente integrado. 45/45 é uma meta, não resultado garantido. Nenhuma alteração nos arquivos de produção, regras, lockfile ou workflow. Mantêm-se os 45 IDs e os critérios de regressão anteriores.

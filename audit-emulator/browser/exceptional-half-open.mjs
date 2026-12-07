@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 export async function runHalfOpen(h){
  const {pair,until,sleep,diagnostics,board,move,shim,history,storage}=h;
  const ids=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
- const e={mode:'controlled-half-open',stage:'setup'}, verdicts={};let q;
+ const e={mode:'controlled-half-open',transport:'independent-node-websocket',stage:'setup'}, verdicts={};let q;
  const observed=async(fn,ms=8000)=>{try{return await until(fn,ms);}catch(err){if(err.message==='condition timeout')return null;throw err;}};
- const evidence=()=>({...e,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null});
+ const evidence=()=>({...e,independentOpened:q?.wire?.independentOpened??0,transportError:q?.wire?.transportError??null,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null});
  const finish=()=>Object.fromEntries(ids.map(id=>[id,{id,status:verdicts[id]??'INCONCLUSIVE',reason:verdicts[id]==='PASS'?undefined:verdicts[id]==='FAIL'?'violação de invariantes durante cenário controlado':'janela necessária não demonstrada',evidence:evidence()}]));
  try{
   q=await pair({wire:'half-open'});const {a,b,read,wire,code}=q;
@@ -29,7 +29,7 @@ export async function runHalfOpen(h){
   const mark=(await diagnostics(b)).length;
   const events=async()=> (await diagnostics(b)).slice(mark);
   const live=async(ply)=>{const r=await read();return r.status==='ready'&&!r.outcome&&r.match?.ply===ply?r:null;};
-  const independent=()=>!wire.upstreamReleasedAt&&!wire.upstreamClosedAt;
+  const independent=()=>wire.independentOpened>0&&!wire.transportError&&!wire.upstreamReleasedAt&&!wire.upstreamClosedAt;
   e.stage='send';await shim(b,'auditArmUncertainRead','/rooms/'+code);wire.arm={path:'/rooms/'+code,ply:2};await move(b,'e7','e5');
   if(!await observed(()=>wire.interrupted,10000))return finish();
   e.wire={sentAt:wire.sent.at,interruptedAt:wire.interrupted.at,ackObserved:wire.interrupted.ackObserved};

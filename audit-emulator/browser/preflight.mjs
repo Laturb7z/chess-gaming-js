@@ -1,4 +1,4 @@
-import {attachHalfOpen} from './half-open.mjs';
+import {attachIndependentTransport} from './independent-transport.mjs';
 import {runScenarios} from './scenarios.mjs';
 import assert from 'node:assert/strict';import {readFile,mkdir,writeFile} from 'node:fs/promises';import {createHash} from 'node:crypto';import {chromium} from 'playwright';import {initializeTestEnvironment} from '@firebase/rules-unit-testing';import {startServer} from './server.mjs';import {allowed,mapped,origin,project,fingerprint,rulesHash} from './safety.mjs';
 const results=[],violations=[],expected=[],served=new Map(),responseTasks=[],browserEvents=[];let browser,server,env;const contexts=[];let abortScheduled=false,violated=false;function violation(item){violated=true;violations.push(item);if(!abortScheduled){abortScheduled=true;queueMicrotask(()=>browser?.close().catch(()=>{}));}}const out='artifacts';const isolatedProbe=process.env.AUDIT_PROBE||'';await mkdir(out,{recursive:true});
@@ -23,8 +23,8 @@ async function context(probe=null,mode='normal',wire=null){const c=await browser
  if(violated)return r.abort();
  if(availability!=='available')return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'throw new Error("audit-database-unavailable")'});
  }if(target.startsWith('/__audit/'))return r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:`export * from ${JSON.stringify(origin+target)};`});const body=await readFile('node_modules'+target.slice(9));if(violated)return r.abort();return r.fulfill({contentType:'text/javascript',body});}if(allowed(url))return r.continue();const item={kind:'http',url:new URL(url).origin};if(probe===url)expected.push(item);else violation(item);await r.abort().catch(()=>{});});await c.routeWebSocket('**/*',ws=>{if(violated){ws.close();return;}const url=ws.url();if(allowed(url,true)){
+ if(wire?.mode==='half-open'){try{attachIndependentTransport(ws,url,wire,()=>violated);}catch{wire.transportError='independent-setup';ws.close();}return;}
  const serverSocket=ws.connectToServer();
- if(wire?.mode==='half-open'){attachHalfOpen(ws,serverSocket,wire,()=>violated);return;}
  if(wire){
   // Somente conexão local: observa a escrita real e interrompe a entrega de sua resposta.
   const envelope=raw=>{try{const msg=JSON.parse(typeof raw==='string'?raw:raw.toString());return msg.t==='d'?msg.d:null;}catch{return null;}};
@@ -148,8 +148,8 @@ try{
    const read=()=>a.evaluate(async code=>{const d=await import('/__audit/database.js');return (await d.get(d.ref(d.auditDatabase(),'rooms/'+code))).val();},code);
    await a.waitForFunction(async code=>{const d=await import('/__audit/database.js');return (await d.get(d.ref(d.auditDatabase(),'rooms/'+code))).val()?.status==='ready';},code,{timeout:30000});
    if(options.admin)adminEligible.add(code);
-   return {a,b,read,code,wire,close:async()=>{try{wire?.release?.();}finally{await ca.close();await cb.close();}}};
-   }catch(e){await ca.close();await cb.close();throw e;}
+   return {a,b,read,code,wire,close:async()=>{try{wire?.release?.();wire?.dispose?.();}finally{await ca.close();await cb.close();}}};
+   }catch(e){wire?.dispose?.();await ca.close();await cb.close();throw e;}
   }});
  }
 
