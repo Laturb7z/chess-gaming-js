@@ -1,6 +1,6 @@
 import {armRestoreFault} from './restore-fault.mjs';
 import {combineExceptionalResult} from './half-open.mjs';
-import {runHalfOpen} from './exceptional-half-open.mjs';
+import {runHalfOpen, combineTransportExperiments} from './exceptional-half-open.mjs';
 import assert from 'node:assert/strict';
 import {insufficientSequence} from './insufficient-sequence.mjs';
 
@@ -167,7 +167,12 @@ export async function runLateScenarios(h){
  // O controle original continua obrigatório: nenhum FAIL é mascarado pelo experimento adicional.
  const fallbackIds=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
  const eligible=!fullClose.some(r=>r.status==='FAIL')&&fallbackIds.some(id=>fullClose.some(r=>r.id===id&&r.status==='INCONCLUSIVE'));
- const extra=eligible?await runHalfOpen(h):{};
+ let extra=eligible?await runHalfOpen(h):{};
+ // Mantém a tentativa de retomada da Fix8; tenta sessão nova apenas se não houve FAIL.
+ if(eligible&&!Object.values(extra).some(r=>r.status==='FAIL')&&Object.values(extra).some(r=>r.status==='INCONCLUSIVE')){
+  const fresh=await runHalfOpen(h,{freshHandshake:true});
+  extra=Object.fromEntries(fallbackIds.map(id=>[id,combineTransportExperiments(extra[id],fresh[id])]));
+ }
  for(const row of fullClose){
   record(combineExceptionalResult(row,extra[row.id]));
  }

@@ -7,15 +7,28 @@ function trace(wire,id,event,extra={}) {
  if(list.length<128)list.push({id,event,at:Date.now(),...extra});
 }
 
+// Um novo handshake é um experimento separado, nunca uma mudança de presença.
+// A URL só pode apontar para o emulador autorizado, antes e depois da transformação.
+export function upstreamTarget(raw,fresh=false){
+ if(!allowed(raw,true))throw Error('independent transport unavailable');
+ const url=new URL(raw);if(fresh)url.searchParams.delete('ls');
+ if(!allowed(url.href,true))throw Error('independent transport unavailable');
+ return url.href;
+}
+const helloSessions=new WeakMap();
+
 // Socket de saída independente, exclusivamente para o emulador. Um atraso limitado
 // na primeira reconexão separa a janela sem novo handshake da janela após o handshake.
 export function attachIndependentTransport(client,url,wire,violated,{Socket=globalThis.WebSocket,reconnectDelayMs=1200}={}) {
  if(!allowed(url,true)||process.env.BROWSER_AUDIT_ISOLATED!=='1'||typeof Socket!=='function')throw Error('independent transport unavailable');
  const id=wire.transportSequence=(wire.transportSequence??0)+1;
  const resumed=new URL(url).searchParams.has('ls');
+ const fresh=Boolean(wire.freshHandshake&&wire.interrupted);
+ const target=upstreamTarget(url,fresh);
+ const upstreamResumed=new URL(target).searchParams.has('ls');
  const delay=wire.interrupted&&!wire.reconnectDelayed&&!wire.upstreamClosedAt?Math.min(2000,Math.max(0,reconnectDelayMs)):0;
  if(delay)wire.reconnectDelayed=true;
- trace(wire,id,'route-open',{resumeParameter:resumed,delayMs:delay});
+ trace(wire,id,'route-open',{resumeParameter:resumed,upstreamResumeParameter:upstreamResumed,freshHandshake:fresh,delayMs:delay});
  let socket,closed=false,closing=false,opened=false,receive=()=>{},onClose=()=>{},queue=[],queuedBytes=0;
  let startTimer,connectTimer,closeTimer,closeSource=null;
  const clearTimers=()=>{clearTimeout(startTimer);clearTimeout(connectTimer);clearTimeout(closeTimer);};
@@ -34,15 +47,22 @@ export function attachIndependentTransport(client,url,wire,violated,{Socket=glob
  },close:()=>dispose()};
  const start=()=>{
   if(closed||closing)return;if(violated()){dispose('isolation-violation');return;}
-  trace(wire,id,'upstream-connect',{resumeParameter:resumed});
-  try{socket=new Socket(url);socket.binaryType='arraybuffer';}catch{wire.transportError='socket-constructor';dispose('constructor-error');return;}
+  trace(wire,id,'upstream-connect',{resumeParameter:upstreamResumed,freshHandshake:fresh});
+  try{socket=new Socket(target);socket.binaryType='arraybuffer';}catch{wire.transportError='socket-constructor';dispose('constructor-error');return;}
   connectTimer=setTimeout(()=>{wire.transportError='connect-timeout';dispose('connect-timeout');},5000);
   socket.addEventListener('open',()=>{clearTimeout(connectTimer);if(closed||closing){try{socket.close();}catch{}return;}if(violated()){dispose('isolation-violation');return;}opened=true;wire.independentOpened=(wire.independentOpened??0)+1;trace(wire,id,'upstream-open');try{for(const raw of queue)socket.send(raw);}catch{wire.transportError='send-error';dispose('send-error');}queue=[];queuedBytes=0;});
   socket.addEventListener('message',event=>{
    if(closed||closing)return;if(violated()){dispose('isolation-violation');return;}
    const raw=typeof event.data==='string'?event.data:Buffer.from(event.data);
    // Só categorias conhecidas do protocolo; não registrar o conteúdo do controle.
-   try{const x=JSON.parse(typeof raw==='string'?raw:raw.toString());if(x.t==='c'&&['h','s','r','o','n','p'].includes(x.d?.t))trace(wire,id,'server-control',{kind:x.d.t});}catch{}
+   try{const x=JSON.parse(typeof raw==='string'?raw:raw.toString());if(x.t==='c'&&['h','s','r','o','n','p'].includes(x.d?.t)){
+    const meta={kind:x.d.t};
+    if(x.d.t==='h'&&typeof x.d.d?.s==='string'&&x.d.d.s){
+     if(!helloSessions.has(wire))helloSessions.set(wire,{id,session:x.d.d.s});
+     const initial=helloSessions.get(wire);meta.distinctSession=initial.id!==id&&initial.session!==x.d.d.s;
+    }
+    trace(wire,id,'server-control',meta);
+   }}catch{}
    receive(raw);
   });
   socket.addEventListener('error',()=>{trace(wire,id,'upstream-error');wire.transportError='upstream-error';dispose('upstream-error');});

@@ -136,7 +136,7 @@ try{
    assert.equal(process.env.BROWSER_AUDIT_ISOLATED,'1');assert.match(code,/^[A-Z0-9]{6}$/);assert(adminEligible.delete(code),'sala não reservada para cenário administrativo');
    await env.withSecurityRulesDisabled(async ctx=>{const r=ctx.database().ref('rooms/'+code+'/match');await r.set(match);});
   },pair:async(options={})=>{
-   const wire=options.wire?{mode:options.wire==='half-open'?'half-open':'full-close'}:null;const ca=await context(),cb=await context(null,'normal',wire);try{
+   const wire=options.wire?{mode:options.wire==='half-open'?'half-open':'full-close',freshHandshake:options.freshHandshake===true}:null;const ca=await context(),cb=await context(null,'normal',wire);try{
    const a=await page(ca),b=await page(cb);await openLobby(a);await openLobby(b);
    if(options.chess960){await a.locator('input[name="chess-variant"][value="chess960"]').check();await a.locator('#chess960-position').fill('518');}
    if(options.premove)for(const p of [a,b])await p.locator('#enable-premove').check({force:true});

@@ -182,3 +182,41 @@ test('Fix8: aceita troca limpa do socket antigo apenas com retomada e nova gera�
  assert.equal(resumedTransport(base,disconnected,{...restored,connectionGeneration:2},events),null);
  assert.equal(resumedTransport(base,disconnected,restored,[...events,{event:'connection-state',timestamp:1500,connected:false,connectionGeneration:4}]),null);
 });
+
+import {upstreamTarget} from './independent-transport.mjs';
+import {freshTransport,combineTransportExperiments} from './exceptional-half-open.mjs';
+test('Fix9: handshake novo remove somente ls no emulador autorizado',()=>{
+ const url='ws://127.0.0.1:9000/.ws?ns=demo-chess-audit&v=5&ls=private-session&x=keep';
+ assert.equal(upstreamTarget(url),url);
+ const target=new URL(upstreamTarget(url,true));assert(!target.searchParams.has('ls'));assert.equal(target.searchParams.get('ns'),'demo-chess-audit');assert.equal(target.searchParams.get('v'),'5');assert.equal(target.searchParams.get('x'),'keep');
+ assert.throws(()=>upstreamTarget('ws://external.invalid/?ns=demo-chess-audit&ls=x',true));
+ assert.throws(()=>upstreamTarget('ws://127.0.0.1:9000/.ws?ns=wrong&ls=x',true));
+});
+test('Fix9: sessão distinta exige hello real, conexão estável e upstream original aberto',()=>{
+ const disconnected={event:'connection-state',timestamp:110,connected:false,connectionGeneration:2};
+ const restored={event:'connection-state',timestamp:1320,connected:true,connectionGeneration:3};
+ const events=[disconnected,restored];
+ const wire={interrupted:{at:100},independentOpened:2,transportEvents:[{id:1,event:'upstream-open',at:50},{id:2,event:'route-open',at:115,freshHandshake:true,upstreamResumeParameter:false},{id:2,event:'upstream-open',at:1316},{id:2,event:'server-control',kind:'h',distinctSession:true,at:1318}]};
+ assert.deepEqual(freshTransport(wire,disconnected,restored,events),{mode:'fresh-independent-session',id:2,generation:3});
+ for(const changes of [{upstreamClosedAt:1318},{upstreamReleasedAt:1318},{transportError:'error'},{independentOpened:1},{transportEvents:wire.transportEvents.map(v=>v.kind==='h'?{...v,distinctSession:false}:v)},{transportEvents:wire.transportEvents.map(v=>v.event==='route-open'?{...v,upstreamResumeParameter:true}:v)},{transportEvents:[...wire.transportEvents,{id:1,event:'upstream-close',at:1400}]},{transportEvents:[...wire.transportEvents,{id:2,event:'local-close-request',at:1400}]}])assert.equal(freshTransport({...wire,...changes},disconnected,restored,events),null);
+ assert.equal(freshTransport(wire,disconnected,restored,[...events,{event:'connection-state',timestamp:1400,connected:false,connectionGeneration:4}]),null);
+});
+test('Fix9: novo upstream recebe URL sem ls e registra apenas comparação de sessões',async()=>{
+ const old=process.env.BROWSER_AUDIT_ISOLATED;process.env.BROWSER_AUDIT_ISOLATED='1';
+ class Socket extends EventTarget {static all=[];constructor(url){super();this.url=url;Socket.all.push(this);}send(){}close(){this.dispatchEvent(new Event('close'));}message(data){this.dispatchEvent(new MessageEvent('message',{data}));}}
+ const client=()=>({onMessage(fn){this.message=fn;},onClose(fn){this.closed=fn;},send(){},close(){this.closed?.();}});
+ const wire={freshHandshake:true,arm:{path:'/rooms/ABC123',ply:2}},a=client(),b=client();const url='ws://127.0.0.1:9000/.ws?ns=demo-chess-audit&v=5';
+ try{
+  attachIndependentTransport(a,url,wire,()=>false,{Socket,reconnectDelayMs:0});const one=Socket.all[0];one.dispatchEvent(new Event('open'));one.message(JSON.stringify({t:'c',d:{t:'h',d:{s:'private-initial'}}}));
+  a.message(JSON.stringify({t:'d',d:{a:'p',r:5,b:{p:'/rooms/ABC123',d:{match:{ply:2}}}}}));one.message(JSON.stringify({t:'d',d:{r:5,b:{s:'ok'}}}));
+  attachIndependentTransport(b,url+'&ls=private-initial',wire,()=>false,{Socket,reconnectDelayMs:0});const two=Socket.all[1];assert(!new URL(two.url).searchParams.has('ls'));two.dispatchEvent(new Event('open'));two.message(JSON.stringify({t:'c',d:{t:'h',d:{s:'private-new'}}}));
+  assert(wire.transportEvents.some(v=>v.id===2&&v.event==='server-control'&&v.distinctSession===true));assert(!JSON.stringify(wire.transportEvents).includes('private-'));assert(!wire.upstreamClosedAt);assert(!wire.upstreamReleasedAt);
+ }finally{wire.dispose?.();if(old===undefined)delete process.env.BROWSER_AUDIT_ISOLATED;else process.env.BROWSER_AUDIT_ISOLATED=old;}
+});
+test('Fix9: preserva tentativas originais e nunca mascara FAIL com PASS complementar',()=>{
+ const row=(status,mode)=>({id:'B3-browser',status,evidence:{mode}});
+ const r=status=>row(status,'controlled-half-open'),f=status=>row(status,'controlled-fresh-handshake');
+ assert.equal(combineTransportExperiments(r('FAIL'),f('PASS')).status,'FAIL');assert.equal(combineTransportExperiments(r('PASS'),f('FAIL')).status,'FAIL');assert.throws(()=>combineTransportExperiments(r('PASS'),null));
+ const both=combineTransportExperiments(r('INCONCLUSIVE'),f('PASS'));assert.equal(both.status,'PASS');assert.equal(both.evidence.resumedExperiment.status,'INCONCLUSIVE');assert.equal(both.evidence.freshHandshakeExperiment.status,'PASS');
+ const final=combineExceptionalResult(row('INCONCLUSIVE','full-close'),both);assert.equal(final.evidence.approvalScope,'controlled-fresh-handshake');assert.equal(final.evidence.fullCloseStatus,'INCONCLUSIVE');assert.equal(combineExceptionalResult(row('FAIL','full-close'),both).status,'FAIL');
+});

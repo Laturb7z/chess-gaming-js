@@ -29,5 +29,5 @@ export function attachHalfOpen(ws, server, wire, violated, {now=Date.now, schedu
 export function combineExceptionalResult(row, alternative) {
  if(!alternative)return row;
  const status=alternative.status==='FAIL'?'FAIL':row.status==='INCONCLUSIVE'&&alternative.status==='PASS'?'PASS':row.status;
- return {...row,status,reason:status==='PASS'?undefined:alternative.status==='FAIL'?alternative.reason:row.reason,evidence:{fullClose:row.evidence,fullCloseStatus:row.status,controlledHalfOpen:alternative.evidence,controlledHalfOpenStatus:alternative.status,approvalScope:status==='PASS'&&row.status!=='PASS'?'controlled-half-open':status==='PASS'?'full-close':null}};
+ return {...row,status,reason:status==='PASS'?undefined:alternative.status==='FAIL'?alternative.reason:row.reason,evidence:{fullClose:row.evidence,fullCloseStatus:row.status,controlledHalfOpen:alternative.evidence,controlledHalfOpenStatus:alternative.status,approvalScope:status==='PASS'&&row.status!=='PASS'?(alternative.evidence?.selectedExperiment??'controlled-half-open'):status==='PASS'?'full-close':null}};
 }

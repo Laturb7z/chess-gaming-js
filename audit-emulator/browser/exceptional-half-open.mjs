@@ -23,17 +23,36 @@ export function resumedTransport(wire, disconnected, restored, events) {
 }
 
 
+// Controle de sessão nova: não presume que remover ls seja suficiente. Exige hello
+// real com sessão distinta e mantém o upstream original vivo até o fim do cenário.
+export function freshTransport(wire,disconnected,restored,events){
+ if(!disconnected||!restored||disconnected.connected!==false||restored.connected!==true||
+    !Number.isInteger(disconnected.connectionGeneration)||!Number.isInteger(restored.connectionGeneration)||
+    restored.connectionGeneration<=disconnected.connectionGeneration||restored.timestamp<=disconnected.timestamp||
+    !wire.interrupted||wire.transportError||wire.upstreamReleasedAt||wire.upstreamClosedAt||(wire.independentOpened??0)<2)return null;
+ if(events.some(v=>v.event==='connection-state'&&v.timestamp>=restored.timestamp&&
+    (v.connected!==true||v.connectionGeneration!==restored.connectionGeneration)))return null;
+ const trace=wire.transportEvents??[];
+ const route=trace.find(v=>v.event==='route-open'&&v.freshHandshake===true&&v.upstreamResumeParameter===false&&v.at>=wire.interrupted.at);
+ if(!route)return null;
+ const open=trace.find(v=>v.id===route.id&&v.event==='upstream-open'&&v.at>=route.at&&v.at<=restored.timestamp);
+ const hello=trace.find(v=>v.id===route.id&&v.event==='server-control'&&v.kind==='h'&&v.distinctSession===true&&v.at>=open?.at&&v.at<=restored.timestamp);
+ const initial=trace.find(v=>v.event==='upstream-open'&&v.id!==route.id&&v.at<wire.interrupted.at);
+ if(!open||!hello||!initial||trace.some(v=>[initial.id,route.id].includes(v.id)&&['upstream-close','upstream-error','local-close-request'].includes(v.event)))return null;
+ return {mode:'fresh-independent-session',id:route.id,generation:restored.connectionGeneration};
+}
+
 // Controle complementar: o SDK e a sala continuam reais; a detecção de queda pelo servidor
 // pode ser atrasada pelo proxy local. Só aprova o caminho efetivamente observado.
-export async function runHalfOpen(h){
+export async function runHalfOpen(h,{freshHandshake=false}={}){
  const {pair,until,sleep,diagnostics,board,move,shim,history,storage}=h;
  const ids=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
- const e={mode:'controlled-half-open',transport:'independent-node-websocket',stage:'setup'}, verdicts={};let q;
+ const e={mode:freshHandshake?'controlled-fresh-handshake':'controlled-half-open',transport:'independent-node-websocket',stage:'setup'}, verdicts={};let q;
  const observed=async(fn,ms=8000)=>{try{return await until(fn,ms);}catch(err){if(err.message==='condition timeout')return null;throw err;}};
  const evidence=()=>({...e,independentOpened:q?.wire?.independentOpened??0,transportError:q?.wire?.transportError??null,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null,upstreamClose:q?.wire?.upstreamClose??null,transportEvents:(q?.wire?.transportEvents??[]).slice()});
  const finish=()=>Object.fromEntries(ids.map(id=>[id,{id,status:verdicts[id]??'INCONCLUSIVE',reason:verdicts[id]==='PASS'?undefined:verdicts[id]==='FAIL'?'violação de invariantes durante cenário controlado':'janela necessária não demonstrada',evidence:evidence()}]));
  try{
-  q=await pair({wire:'half-open'});const {a,b,read,wire,code}=q;
+  q=await pair({wire:'half-open',freshHandshake});const {a,b,read,wire,code}=q;
   await until(async()=> (await read()).match?.ply===0);
   // Aguarda a âncora do relógio e o recebimento inicial antes do destino.
   const cell=s=>a.locator(`#chessboard [data-row="${8-Number(s[1])}"][data-col="${s.charCodeAt(0)-97}"]`).first();
@@ -75,7 +94,7 @@ export async function runHalfOpen(h){
   const restored=connected??await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),4000);
   e.reconnected=!!restored;e.reconnectGeneration=restored?.connectionGeneration??null;
   const captureTrace=async()=>{const trace=await events();e.connectionTrace=trace.filter(v=>v.event==='connection-state').map(v=>({timestamp:v.timestamp,connected:v.connected,generation:v.connectionGeneration}));e.reconciliationTrace=trace.filter(v=>v.event.startsWith('reconciliation-')||v.event==='receive-state'||v.event==='receive-outcome').map(v=>({event:v.event,timestamp:v.timestamp,ply:v.ply,freshPly:v.freshPly,reason:v.reason,outcome:typeof v.outcome==='string'?v.outcome:v.outcome?.type,connected:v.connected,connectionGeneration:v.connectionGeneration,connectedBefore:v.connectedBefore,connectedAfter:v.connectedAfter,stable:v.connectionStableDuringRead,connectivitySufficient:v.connectivitySufficient}));return trace;};
-  const transportOK=async()=>{e.resumedTransport=resumedTransport(wire,disconnected,restored,await captureTrace());return !!e.resumedTransport;};
+  const transportOK=async()=>{e.resumedTransport=(freshHandshake?freshTransport:resumedTransport)(wire,disconnected,restored,await captureTrace());return !!e.resumedTransport;};
   if(!restored||!await transportOK()){
    const r=await read();e.remoteStatus=r.status;e.remoteOutcome=r.outcome?.type??null;e.remotePly=r.match?.ply??null;
    e.connectionTrace=(await events()).filter(v=>v.event==='connection-state').map(v=>({timestamp:v.timestamp,connected:v.connected,generation:v.connectionGeneration}));return finish();
@@ -119,4 +138,11 @@ export async function runHalfOpen(h){
   return finish();
  }catch(error){e.error=error.name;e.reason=error.code==='ERR_ASSERTION'?'assertion failed':error.message==='condition timeout'?'condition timeout':'operation failed';if(error.message!=='condition timeout'||['setup','convergence'].includes(e.stage))for(const id of ids)verdicts[id]='FAIL';return finish();}
  finally{if(q){try{const g=await shim(q.b,'auditReadStatus');if(g?.arrived&&!g.released)await shim(q.b,'auditReleaseRead');}catch{}await q.close();}}
+}
+
+// Uma tentativa complementar não oculta falhas nem reclassifica resultados ausentes.
+export function combineTransportExperiments(resumed,fresh){
+ if(!resumed||!fresh||resumed.id!==fresh.id)throw Error('transport evidence missing');
+ const selected=resumed.status==='FAIL'?resumed:fresh.status==='FAIL'?fresh:resumed.status==='PASS'?resumed:fresh.status==='PASS'?fresh:resumed;
+ return {...selected,evidence:{...selected.evidence,selectedExperiment:selected===fresh?'controlled-fresh-handshake':'controlled-half-open',resumedExperiment:{status:resumed.status,evidence:resumed.evidence},freshHandshakeExperiment:{status:fresh.status,evidence:fresh.evidence}}};
 }
