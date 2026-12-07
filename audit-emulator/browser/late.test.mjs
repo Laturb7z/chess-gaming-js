@@ -137,3 +137,35 @@ test('C2: breakpoint identificado de forma exclusiva no corpo real de restauraç
  const source=readFileSync(new URL('../../src/script/chess-game.js',import.meta.url),'utf8');const line=restorationLine(source);
  assert(source.split('\n')[line].includes('onlineReplaySnapshots.find'));assert.throws(()=>restorationLine(source.replace('function restoreLastConfirmedOnlineState() {','function renamed() {')));
 });
+
+import {diagnostics} from './scenarios.mjs';
+test('diagnósticos: coleta concorrente usa clipboard sequencial e falha não bloqueia a fila',async()=>{
+ const order=[];let release;const hold=new Promise(resolve=>{release=resolve;});
+ const make=(id,wait,fail=false)=>({async bringToFront(){order.push(`front:${id}`);},async evaluate(){order.push(`read:${id}`);if(wait)await hold;if(fail)throw Error('diagnostic failed');return [id];}});
+ const first=diagnostics(make('a',true,true)),second=diagnostics(make('b',false));
+ const rejected=assert.rejects(first,/diagnostic failed/);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(order,['front:a','read:a']);release();await rejected;assert.deepEqual(await second,['b']);assert.deepEqual(order,['front:a','read:a','front:b','read:b']);
+});
+
+test('transporte independente: separa novo handshake, registra fechamento remoto sem expor URL e cancela fila',async()=>{
+ const old=process.env.BROWSER_AUDIT_ISOLATED;process.env.BROWSER_AUDIT_ISOLATED='1';
+ class FakeSocket extends EventTarget {
+  static sockets=[];
+  constructor(){super();this.sent=[];FakeSocket.sockets.push(this);}
+  send(raw){this.sent.push(raw);}
+  close(){this.dispatchEvent(new Event('close'));}
+  message(data){this.dispatchEvent(new MessageEvent('message',{data}));}
+  remoteClose(){const e=new Event('close');Object.defineProperties(e,{code:{value:1001},wasClean:{value:true},reason:{value:'private-value'}});this.dispatchEvent(e);}
+ }
+ const make=()=>({onMessage(fn){this.message=fn;},onClose(fn){this.closedHandler=fn;},send(){},close(){this.closedHandler?.();}});
+ const wire={arm:{path:'/rooms/ABC123',ply:2}},a=make(),b=make();const url='ws://127.0.0.1:9000/.ws?ns=demo-chess-audit&v=5';
+ try{
+  attachIndependentTransport(a,url,wire,()=>false,{Socket:FakeSocket});const first=FakeSocket.sockets[0];first.dispatchEvent(new Event('open'));
+  const msg=d=>JSON.stringify({t:'d',d});a.message(msg({a:'p',r:5,b:{p:'/rooms/ABC123',d:{match:{ply:2}}}}));first.message(msg({r:5,b:{s:'ok'}}));
+  attachIndependentTransport(b,url+'&ls=private-session',wire,()=>false,{Socket:FakeSocket,reconnectDelayMs:30});assert.equal(FakeSocket.sockets.length,1);assert(wire.reconnectDelayed);
+  b.message('queued');await new Promise(resolve=>setTimeout(resolve,60));assert.equal(FakeSocket.sockets.length,2);const second=FakeSocket.sockets[1];second.dispatchEvent(new Event('open'));assert.deepEqual(second.sent,['queued']);
+  first.message(JSON.stringify({t:'c',d:{t:'s',d:'private-value'}}));first.remoteClose();assert.equal(wire.upstreamClose.code,1001);assert.equal(wire.upstreamClose.source,'remote-or-transport');assert(wire.upstreamClosedAt);assert(!wire.upstreamReleasedAt);
+  const events=wire.transportEvents;assert(events.some(e=>e.id===2&&e.event==='route-open'&&e.resumeParameter&&e.delayMs===30));assert(events.some(e=>e.id===1&&e.event==='server-control'&&e.kind==='s'));assert(!JSON.stringify(events).includes('private-'));
+  wire.dispose();assert.equal(wire.disposers.size,0);
+  const w={interrupted:{at:1}},c=make();attachIndependentTransport(c,url,w,()=>false,{Socket:FakeSocket,reconnectDelayMs:30});w.dispose();await new Promise(resolve=>setTimeout(resolve,60));assert.equal(FakeSocket.sockets.length,2);assert.equal(w.disposers.size,0);
+ }finally{wire.dispose?.();if(old===undefined)delete process.env.BROWSER_AUDIT_ISOLATED;else process.env.BROWSER_AUDIT_ISOLATED=old;}
+});

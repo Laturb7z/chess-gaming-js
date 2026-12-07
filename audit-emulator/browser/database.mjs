@@ -13,8 +13,8 @@ export function auditArmSnapshot(path,round,ply){if(snapshotGate)throw Error('sn
 export function auditSnapshotStatus(){const g=snapshotGate;return g?{held:!!g.held,events:g.events.slice()}:null;}
 export function auditReleaseSnapshot(){const g=snapshotGate;if(!g?.held)throw Error('snapshot not held');const h=g.held;g.held=null;g.events.push({kind:'delivery',round:g.round,ply:g.ply,retained:true});h.callback(h.snapshot);}
 
-export function auditArmDuplicate(path){if(duplicate)throw Error('duplicate already armed');duplicate={path,deliveries:0};}
-export function auditDuplicateStatus(){return duplicate?{deliveries:duplicate.deliveries}:null;}
+export function auditArmDuplicate(path){if(duplicate)throw Error('duplicate already armed');duplicate={path,deliveries:0,attempts:0,sameSnapshot:false,callbackError:null};}
+export function auditDuplicateStatus(){return duplicate?{deliveries:duplicate.deliveries,attempts:duplicate.attempts,sameSnapshot:duplicate.sameSnapshot,callbackError:duplicate.callbackError}:null;}
 let injectedOffset=null;
 const offsets=new Set();
 export function onValue(ref,callback,...args){
@@ -29,9 +29,13 @@ export function onValue(ref,callback,...args){
    sg.events.push({kind:'delivery',round,ply,retained:false});
   }
   const g=duplicate;
-  const replay=g&&g.deliveries===0&&new URL(ref.toString()).pathname===g.path&&snapshot.val()?.outcome?.type==='resign';
-  callback(snapshot);
-  if(replay){g.deliveries=1;callback(snapshot);g.deliveries=2;}
+  const replay=g&&g.attempts===0&&new URL(ref.toString()).pathname===g.path&&snapshot.val()?.outcome?.type==='resign';
+  if(!replay){callback(snapshot);return;}
+  // A mesma instância real é entregue duas vezes. Contabiliza tentativas e retornos
+  // separadamente para distinguir uma exceção do listener de ausência de entrega.
+  const first=snapshot;
+  try{g.attempts++;callback(first);g.deliveries++;g.attempts++;g.sameSnapshot=first===snapshot;callback(snapshot);g.deliveries++;}
+  catch(error){g.callbackError=error?.name==='AssertionError'?'AssertionError':'listener-error';throw error;}
  },...args);
  const entry={callback,last:null};offsets.add(entry);
  const unsubscribe=realOnValue(ref,snapshot=>{entry.last=snapshot;deliverOffset(entry);},...args);

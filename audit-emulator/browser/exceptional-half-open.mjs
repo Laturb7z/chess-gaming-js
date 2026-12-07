@@ -7,7 +7,7 @@ export async function runHalfOpen(h){
  const ids=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
  const e={mode:'controlled-half-open',transport:'independent-node-websocket',stage:'setup'}, verdicts={};let q;
  const observed=async(fn,ms=8000)=>{try{return await until(fn,ms);}catch(err){if(err.message==='condition timeout')return null;throw err;}};
- const evidence=()=>({...e,independentOpened:q?.wire?.independentOpened??0,transportError:q?.wire?.transportError??null,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null});
+ const evidence=()=>({...e,independentOpened:q?.wire?.independentOpened??0,transportError:q?.wire?.transportError??null,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null,upstreamClose:q?.wire?.upstreamClose??null,transportEvents:(q?.wire?.transportEvents??[]).slice()});
  const finish=()=>Object.fromEntries(ids.map(id=>[id,{id,status:verdicts[id]??'INCONCLUSIVE',reason:verdicts[id]==='PASS'?undefined:verdicts[id]==='FAIL'?'violação de invariantes durante cenário controlado':'janela necessária não demonstrada',evidence:evidence()}]));
  try{
   q=await pair({wire:'half-open'});const {a,b,read,wire,code}=q;
@@ -41,13 +41,18 @@ export async function runHalfOpen(h){
   const block=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-blocked-ui'&&v.detail==='uncertain'));
   e.blocked=!!block;if(!block)return finish();
   const firstRead=await observed(async()=>{const gate=await shim(b,'auditReadStatus');return gate?.arrived?gate:null;});e.heldRead=firstRead;
-  if(!firstRead||!independent())return finish();
+  if(!firstRead||!independent()){e.interruptedBeforeReconnect=true;return finish();}
+  // Observa a sala antes do novo handshake, sem modificar presença ou liberar a leitura.
+  const beforeReconnect=await read();e.beforeReconnectObservation={at:Date.now(),status:beforeReconnect.status,ply:beforeReconnect.match?.ply??null,outcome:beforeReconnect.outcome?.type??null};
   e.stage='reconnect';
   const connected=await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),8000);
   if(!connected){await b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOnline(d.auditDatabase());});}
   const restored=connected??await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),4000);
   e.reconnected=!!restored;e.reconnectGeneration=restored?.connectionGeneration??null;
-  if(!restored||!independent())return finish();
+  if(!restored||!independent()){
+   const r=await read();e.remoteStatus=r.status;e.remoteOutcome=r.outcome?.type??null;e.remotePly=r.match?.ply??null;
+   e.connectionTrace=(await events()).filter(v=>v.event==='connection-state').map(v=>({timestamp:v.timestamp,connected:v.connected,generation:v.connectionGeneration}));return finish();
+  }
   const after=await live(2);if(!after){e.remoteStatus=(await read()).status;return finish();}
   assert.deepEqual(after.match.state.moveHistory.map(m=>m.san),['e4','e5']);
   await until(async()=>JSON.stringify(await history(a))==='["e4","e5"]');

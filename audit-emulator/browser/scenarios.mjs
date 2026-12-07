@@ -4,7 +4,12 @@ import {isDeepStrictEqual} from 'node:util';
 import {readFile} from 'node:fs/promises';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=20000){const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await sleep(100);}throw Error('condition timeout');}
-export async function diagnostics(p){await p.bringToFront();return p.evaluate(async()=>{const m=await import('/src/script/systems/onlineLobby.js');await m.copyPublicationDiagnostics();return JSON.parse(await navigator.clipboard.readText());});}
+// A área de transferência é compartilhada pelo Chromium, inclusive entre contextos.
+let diagnosticTail=Promise.resolve();
+export function diagnostics(p){
+ const task=diagnosticTail.then(async()=>{await p.bringToFront();return p.evaluate(async()=>{const m=await import('/src/script/systems/onlineLobby.js');await m.copyPublicationDiagnostics();return JSON.parse(await navigator.clipboard.readText());});});
+ diagnosticTail=task.catch(()=>{});return task;
+}
 async function board(p){return p.locator('#chessboard .chess-piece').evaluateAll(es=>es.map(e=>[e.dataset.row,e.dataset.col,e.dataset.type,e.classList.contains('white')?'white':'black']).sort());}
 async function move(p,from,to){for(const s of [from,to]){const col=s.charCodeAt(0)-97,row=8-Number(s[1]);await p.locator(`#chessboard [data-row="${row}"][data-col="${col}"]`).first().click();}}
 async function download(p,selector){const [d]=await Promise.all([p.waitForEvent('download',{timeout:10000}),p.locator(selector).click()]);return readFile(await d.path(),'utf8');}
@@ -209,12 +214,44 @@ export async function runScenarios({pair,record,adminInvalidState}){
   return evidence;
  });
  await test('D5-duplicate-delivery',async()=>{const q=await pair();try{
-  stage='D5-setup';await move(q.a,'e2','e4');await until(async()=> (await q.read()).match?.ply===1);await until(async()=>isDeepStrictEqual(await board(q.a),await board(q.b)));
-  const pages=[q.a,q.b],marks=await Promise.all(pages.map(async p=>(await diagnostics(p)).length));for(const p of pages)await shim(p,'auditArmDuplicate','/rooms/'+q.code);
+  const pages=[q.a,q.b],sides=['white','black'],marks=[];
+  evidence.clients=sides.map(side=>({side}));
+  stage='D5-setup';await until(async()=> (await q.read()).match?.ply===0);
+  const cell=s=>q.a.locator(`#chessboard [data-row="${8-Number(s[1])}"][data-col="${s.charCodeAt(0)-97}"]`).first();
+  const selected=()=>cell('e2').locator('.chess-piece.selected').count();
+  await until(async()=>{const a=await board(q.a);return a.length===32&&isDeepStrictEqual(a,await board(q.b));});
+  for(const p of pages)await until(async()=> (await diagnostics(p)).some(e=>e.event==='receive-state'&&e.roomCode===q.code&&e.ply===0&&e.turnStartedAt===0));
+  await cell('e2').locator('.chess-piece.white').click();
+  const anchored=await until(async()=>{const r=await q.read();return r.match?.ply===0&&r.match.turnStartedAt>0?r:null;});
+  for(const p of pages)await until(async()=> (await diagnostics(p)).some(e=>e.event==='receive-state'&&e.roomCode===q.code&&e.ply===0&&e.turnStartedAt===anchored.match.turnStartedAt));
+  if(!await selected())await cell('e2').locator('.chess-piece.white').click();
+  await until(async()=>await selected()===1);await cell('e4').click();
+  await until(async()=> (await q.read()).match?.ply===1);
+  await until(async()=> (await diagnostics(q.a)).some(e=>e.event==='publish-end'&&e.nextPly===1&&e.classification==='committed'));
+  await until(async()=>isDeepStrictEqual(await board(q.a),await board(q.b))&&isDeepStrictEqual(await history(q.a),['e4'])&&isDeepStrictEqual(await history(q.b),['e4']));
+  stage='D5-arm';for(const [i,p] of pages.entries()){
+   const events=await diagnostics(p);assert(events.some(e=>e.event==='receive-state'&&e.roomCode===q.code&&e.side===sides[i]&&e.ply===1));
+   marks[i]=events.length;evidence.clients[i].mark=marks[i];await shim(p,'auditArmDuplicate','/rooms/'+q.code);
+   assert.equal((await shim(p,'auditDuplicateStatus'))?.deliveries,0);
+  }
   stage='D5-resign';await q.a.locator('#resign-game-btn').click();await q.a.locator('#confirm-resign-btn').click();const terminal=await until(async()=>{const r=await q.read();return r.outcome?r:null;});assert.equal(terminal.outcome.type,'resign');assert.equal(terminal.outcome.loser,'white');
-  stage='D5-delivery';for(const [i,p] of pages.entries()){await until(async()=> (await shim(p,'auditDuplicateStatus'))?.deliveries===2);await until(async()=> (await diagnostics(p)).slice(marks[i]).filter(e=>e.event==='receive-outcome'&&e.outcome?.type==='resign').length>=2);}
+  evidence.terminal={round:terminal.round??0,ply:terminal.match.ply,outcome:terminal.outcome};
+  const inspect=async(i)=>{const p=pages[i],row=evidence.clients[i];row.adapter=await shim(p,'auditDuplicateStatus');const events=await diagnostics(p);row.totalEvents=events.length;row.outcomes=events.slice(marks[i]).filter(e=>e.event==='receive-outcome'&&e.roomCode===q.code&&e.side===sides[i]&&e.round===(terminal.round??0)&&e.ply===terminal.match.ply&&e.outcome?.type==='resign'&&e.outcome.loser==='white').map(e=>({timestamp:e.timestamp,ply:e.ply,round:e.round}));return row;};
+  for(const [i,side] of sides.entries()){
+   stage=`D5-${side}-adapter`;await until(async()=>{const x=await inspect(i);return x.adapter?.deliveries===2;});
+   assert.equal(evidence.clients[i].adapter.attempts,2);assert.equal(evidence.clients[i].adapter.sameSnapshot,true);assert.equal(evidence.clients[i].adapter.callbackError,null);
+   stage=`D5-${side}-outcome`;await until(async()=> (await inspect(i)).outcomes.length>=2);
+  }
   stage='D5-storage';const archives=await Promise.all(pages.map(p=>until(async()=>{const s=await storage(p);return s.records.length===1&&s.records[0]?s:null;})));for(const s of archives){assert.equal(s.registered.length,1);assert.deepEqual(s.stats.pvp,{played:1,whiteWins:0,blackWins:1,draws:0});assert.deepEqual(s.records[0].finalState.moveHistory.map(m=>m.san),['e4']);assert.equal(s.records[0].result,'0-1');}
-  await sleep(1200);for(const [i,p] of pages.entries())assert.deepEqual(await storage(p),archives[i]);assert.deepEqual((await q.read()).match,terminal.match);return {sameSnapshotDeliveredTwice:true,archives:archives.map(s=>s.records.length),statsStable:true};
+  await sleep(1200);for(const [i,p] of pages.entries())assert.deepEqual(await storage(p),archives[i]);assert.deepEqual((await q.read()).match,terminal.match);return {...evidence,sameSnapshotDeliveredTwice:true,archives:archives.map(s=>s.records.length),statsStable:true};
+ }catch(error){
+  for(const [i,p] of [q.a,q.b].entries()){
+   const row=evidence.clients?.[i];if(!row)continue;
+   try{row.adapter=await shim(p,'auditDuplicateStatus');}catch{row.adapterUnavailable=true;}
+   try{row.recent=(await diagnostics(p)).filter(e=>['receive-state','receive-outcome','connection-state','publish-end'].includes(e.event)&&e.roomCode===q.code).slice(-12).map(e=>({event:e.event,side:e.side,round:e.round,ply:e.ply,outcome:e.outcome?.type,classification:e.classification}));}catch{row.diagnosticsUnavailable=true;}
+   try{const s=await storage(p);row.storage={records:s.records.length,registered:s.registered.length,played:s.stats.pvp.played};}catch{row.storageUnavailable=true;}
+  }
+  throw error;
  }finally{await q.close();}});
  if(process.env.AUDIT_PHASE==='4')return;
  await runLateScenarios({pair,record,adminInvalidState,until,sleep,diagnostics,board,move,download,storage,shim,history,blocked,recover});
