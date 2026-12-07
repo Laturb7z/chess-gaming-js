@@ -1,5 +1,28 @@
 import assert from 'node:assert/strict';
 
+// Uma retomada real pode substituir o socket antigo sem abandonar a sala.
+// Exige evidência positiva da nova sessão de transporte, não apenas ausência de erro.
+export function resumedTransport(wire, disconnected, restored, events) {
+ if(!disconnected||!restored||disconnected.connected!==false||restored.connected!==true||
+    !Number.isInteger(disconnected.connectionGeneration)||!Number.isInteger(restored.connectionGeneration)||
+    restored.connectionGeneration<=disconnected.connectionGeneration||restored.timestamp<=disconnected.timestamp||
+    !wire.interrupted||wire.transportError||wire.upstreamReleasedAt||(wire.independentOpened??0)<2)return null;
+ const connections=events.filter(v=>v.event==='connection-state'&&v.timestamp>=restored.timestamp);
+ if(connections.some(v=>v.connected!==true||v.connectionGeneration!==restored.connectionGeneration))return null;
+ const trace=wire.transportEvents??[];
+ const route=trace.find(v=>v.event==='route-open'&&v.resumeParameter===true&&v.at>=wire.interrupted.at);
+ if(!route)return null;
+ const open=trace.find(v=>v.id===route.id&&v.event==='upstream-open'&&v.at>=route.at&&v.at<=restored.timestamp);
+ const hello=trace.find(v=>v.id===route.id&&v.event==='server-control'&&v.kind==='h'&&v.at>=open?.at&&v.at<=restored.timestamp);
+ if(!open||!hello||trace.some(v=>v.id===route.id&&['upstream-close','upstream-error','local-close-request'].includes(v.event)))return null;
+ if(!wire.upstreamClosedAt)return {mode:'parallel-upstream',id:route.id,generation:restored.connectionGeneration};
+ const close=wire.upstreamClose;
+ if(!close||close.id===route.id||close.source!=='remote-or-transport'||close.wasClean!==true||
+    close.at<open.at||close.at>restored.timestamp||!trace.some(v=>v.id===close.id&&v.event==='upstream-close'&&v.at>=open.at&&v.at<=close.at))return null;
+ return {mode:'resumed-replacement',id:route.id,generation:restored.connectionGeneration,oldCloseCode:close.code};
+}
+
+
 // Controle complementar: o SDK e a sala continuam reais; a detecção de queda pelo servidor
 // pode ser atrasada pelo proxy local. Só aprova o caminho efetivamente observado.
 export async function runHalfOpen(h){
@@ -41,19 +64,23 @@ export async function runHalfOpen(h){
   const block=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-blocked-ui'&&v.detail==='uncertain'));
   e.blocked=!!block;if(!block)return finish();
   const firstRead=await observed(async()=>{const gate=await shim(b,'auditReadStatus');return gate?.arrived?gate:null;});e.heldRead=firstRead;
-  if(!firstRead||!independent()){e.interruptedBeforeReconnect=true;return finish();}
+  if(!firstRead||firstRead.released||!independent()){e.interruptedBeforeReconnect=true;return finish();}
+  if(firstRead.ply!==2)return finish();
   // Observa a sala antes do novo handshake, sem modificar presença ou liberar a leitura.
   const beforeReconnect=await read();e.beforeReconnectObservation={at:Date.now(),status:beforeReconnect.status,ply:beforeReconnect.match?.ply??null,outcome:beforeReconnect.outcome?.type??null};
+  if(beforeReconnect.status!=='ready'||beforeReconnect.outcome||beforeReconnect.match?.ply!==2)return finish();
   e.stage='reconnect';
   const connected=await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),8000);
   if(!connected){await b.evaluate(async()=>{const d=await import('/__audit/database.js');d.goOnline(d.auditDatabase());});}
   const restored=connected??await observed(async()=> (await events()).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>disconnected.timestamp),4000);
   e.reconnected=!!restored;e.reconnectGeneration=restored?.connectionGeneration??null;
-  if(!restored||!independent()){
+  const captureTrace=async()=>{const trace=await events();e.connectionTrace=trace.filter(v=>v.event==='connection-state').map(v=>({timestamp:v.timestamp,connected:v.connected,generation:v.connectionGeneration}));e.reconciliationTrace=trace.filter(v=>v.event.startsWith('reconciliation-')||v.event==='receive-state'||v.event==='receive-outcome').map(v=>({event:v.event,timestamp:v.timestamp,ply:v.ply,freshPly:v.freshPly,reason:v.reason,outcome:typeof v.outcome==='string'?v.outcome:v.outcome?.type,connected:v.connected,connectionGeneration:v.connectionGeneration,connectedBefore:v.connectedBefore,connectedAfter:v.connectedAfter,stable:v.connectionStableDuringRead,connectivitySufficient:v.connectivitySufficient}));return trace;};
+  const transportOK=async()=>{e.resumedTransport=resumedTransport(wire,disconnected,restored,await captureTrace());return !!e.resumedTransport;};
+  if(!restored||!await transportOK()){
    const r=await read();e.remoteStatus=r.status;e.remoteOutcome=r.outcome?.type??null;e.remotePly=r.match?.ply??null;
    e.connectionTrace=(await events()).filter(v=>v.event==='connection-state').map(v=>({timestamp:v.timestamp,connected:v.connected,generation:v.connectionGeneration}));return finish();
   }
-  const after=await live(2);if(!after){e.remoteStatus=(await read()).status;return finish();}
+  const after=await live(2);if(!after){const r=await read();e.remoteStatus=r.status;e.remoteOutcome=r.outcome?.type??null;e.remotePly=r.match?.ply??null;return finish();}
   assert.deepEqual(after.match.state.moveHistory.map(m=>m.san),['e4','e5']);
   await until(async()=>JSON.stringify(await history(a))==='["e4","e5"]');
   const beforeMove=await events();assert(!beforeMove.some(v=>v.event==='reconciliation-recovered-ui'||v.event==='reconciliation-confirmed'));
@@ -61,22 +88,33 @@ export async function runHalfOpen(h){
   assert.deepEqual(advanced.match.state.moveHistory.map(m=>m.san),['e4','e5','Nf3']);
   const receive=await observed(async()=> (await events()).find(v=>v.event==='receive-state'&&v.ply===3&&v.timestamp>=block.timestamp));
   e.listenerAfterBlock=!!receive;e.advanceConfirmed=!!advanced;
-  if(!receive||!independent())return finish();
-  assert((await shim(b,'auditReadStatus'))?.arrived);assert(!(await events()).some(v=>v.event==='reconciliation-confirmed'));
-  e.stage='release';await shim(b,'auditReleaseRead');
+  if(!receive||!await transportOK())return finish();
+  const held=await shim(b,'auditReadStatus');assert(held?.arrived&&!held.released);assert.equal(held.ply,firstRead.ply);assert(!(await events()).some(v=>v.event==='reconciliation-confirmed'));
+  e.stage='release';e.releasedAt=Date.now();await shim(b,'auditReleaseRead');
+  // A leitura iniciada desconectado não pode liberar a partida, mesmo se o socket retomou.
+  const firstVerdict=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-blocked'||v.event==='reconciliation-confirmed'||v.event==='reconciliation-recovered'||v.event==='reconciliation-invalidated'),5000);
+  e.firstVerdict=firstVerdict?{event:firstVerdict.event,reason:firstVerdict.reason,freshPly:firstVerdict.freshPly,connectivitySufficient:firstVerdict.connectivitySufficient}:null;
+  await captureTrace();if(!firstVerdict)return finish();
+  assert.equal(firstVerdict.event,'reconciliation-blocked');assert.equal(firstVerdict.reason,'conectividade-insuficiente');assert.equal(firstVerdict.connectivitySufficient,false);assert.equal(firstVerdict.freshPly,firstRead.ply);
   const confirmation=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-confirmed'&&v.outcome==='confirmed-advanced'&&v.freshPly===3&&v.connectivitySufficient===true));
   e.confirmation=confirmation?{outcome:confirmation.outcome,freshPly:confirmation.freshPly,connectivitySufficient:confirmation.connectivitySufficient,timestamp:confirmation.timestamp}:null;
-  if(!confirmation||!independent()||!await live(3))return finish();
+  await captureTrace();if(!confirmation||!await transportOK()||!await live(3))return finish();
   const completedReads=(await events()).filter(v=>v.event==='reconciliation-read');
   e.reads=completedReads.map(v=>({freshPly:v.freshPly,connectedBefore:v.connectedBefore,connectedAfter:v.connectedAfter,stable:v.connectionStableDuringRead,timestamp:v.timestamp}));
   assert.equal(completedReads[0]?.freshPly,firstRead.ply);
-  assert(completedReads.some(v=>v.freshPly===3&&v.connectionStableDuringRead===true));
+  assert.equal(completedReads[0]?.connectionStableDuringRead,false);
+  const retryTrace=await events();
+  assert(retryTrace.some(v=>v.event==='reconciliation-backoff-retry'&&v.timestamp>=firstVerdict.timestamp&&v.timestamp<=confirmation.timestamp));
+  assert(retryTrace.some(v=>v.event==='reconciliation-start'&&v.connected===true&&v.connectionGeneration===restored.connectionGeneration&&v.timestamp>=firstVerdict.timestamp&&v.timestamp<=confirmation.timestamp));
+  assert(completedReads.slice(1).some(v=>v.freshPly===3&&v.connectionStableDuringRead===true&&v.timestamp>=firstVerdict.timestamp&&v.timestamp<=confirmation.timestamp));
+  assert.equal(confirmation.timelineEntryFound,true);
   e.stage='convergence';const expected=['e4','e5','♘f3'];await until(async()=>JSON.stringify(await history(a))===JSON.stringify(expected)&&JSON.stringify(await history(b))===JSON.stringify(expected)&&JSON.stringify(await board(a))===JSON.stringify(await board(b)));
   const trace=await events();e.publications=trace.filter(v=>v.event==='publish-start'&&v.nextPly===2).length;assert.equal(e.publications,1);assert(!trace.some(v=>['reconciliation-recovered-ui','invalidate-match'].includes(v.event)));
   assert.equal((await storage(a)).records.length,0);assert.equal((await storage(b)).records.length,0);
-  e.stage='continue';await move(b,'b8','c6');const continued=await observed(()=>live(4));if(!continued||!independent())return finish();
+  e.stage='continue';await move(b,'b8','c6');const continued=await observed(()=>live(4));if(!continued||!await transportOK())return finish();
   assert.deepEqual(continued.match.state.moveHistory.map(m=>m.san),['e4','e5','Nf3','Nc6']);await until(async()=>JSON.stringify(await history(a))===JSON.stringify(['e4','e5','♘f3','♘c6'])&&JSON.stringify(await history(b))===JSON.stringify(['e4','e5','♘f3','♘c6'])&&JSON.stringify(await board(a))===JSON.stringify(await board(b)));
-  if(!await live(4)||!independent())return finish();
+  if(!await live(4)||!await transportOK())return finish();
+  assert.equal((await events()).filter(v=>v.event==='publish-start'&&v.nextPly===2).length,1);
   e.continuedPly=4;e.noRepublish=true;e.converged=true;e.stage='complete';for(const id of ids)verdicts[id]='PASS';
   return finish();
  }catch(error){e.error=error.name;e.reason=error.code==='ERR_ASSERTION'?'assertion failed':error.message==='condition timeout'?'condition timeout':'operation failed';if(error.message!=='condition timeout'||['setup','convergence'].includes(e.stage))for(const id of ids)verdicts[id]='FAIL';return finish();}

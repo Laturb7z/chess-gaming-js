@@ -1,0 +1,15 @@
+# Fix8 — retomada controlada e confirmação após leitura estável
+
+## Evidência da Fix7
+
+O artefato browser-audit-phase1 (7).zip apresenta 41 PASS, zero FAIL e quatro INCONCLUSIVE (C4.1-natural-advance, C3.2-uncertain, C3.3-late-confirmation e B3-browser), exit code 2. D5 e C2 permanecem aprovados. No controle half-open, a leitura real do ply 2 foi retida, a sala foi observada ready sem outcome, o novo upstream abriu às 1796642736181, o antigo fechou às 1796642736183 (1005, wasClean=true, sem solicitação local) e a conexão foi confirmada pelo SDK às 1796642736185 (geração 3). Isso é compatível com substituição do transporte em retomada de sessão; não prova causalidade. A condição anterior exigia que o upstream antigo continuasse aberto, encerrando a tentativa antes de Nf3, apesar da sala ready.
+
+## Alterações
+
+Somente exceptional-half-open.mjs, late.test.mjs e este documento. Antes da reconexão, ainda exige leitura retida não liberada, upstream antigo aberto e estado ready no ply 2 sem outcome. Depois, aceita o upstream antigo ainda aberto OU o fechamento limpo, não solicitado localmente, observado entre a abertura da conexão de retomada e a reconexão confirmada. Em ambos os casos exige o parâmetro de retomada presente (não registra seu valor), abertura e hello reais da nova conexão, geração superior à desconexão, ausência de nova desconexão, erro ou liberação local e nova conexão sem registro de fechamento. A condição é reavaliada após avanço, confirmação e continuidade. A sala deve permanecer ready sem outcome nos plies 2, 3 e 4. Não altera o protocolo, presença, onDisconnect, SDK, produção, regras nem o transporte full-close. Não afirma que o fechamento observado foi causado pela retomada.
+
+A leitura retida deve conter ply 2 e continuar retida até o recebimento de Nf3 real (ply 3) pelo listener após o bloqueio. A primeira decisão após a liberação deve ser blocked/conectividade-insuficiente, com leitura de conectividade instável. Exige backoff real, nova leitura iniciada na geração reconectada, estabilidade nessa leitura, ply 3, entrada encontrada na timeline e confirmação confirmed-advanced. Exige convergência de tabuleiro/histórico, ausência de arquivamento prematuro, nenhuma recuperação como rejeição definitiva ou invalidação e apenas uma publicação do ply 2, inclusive após continuidade real com Nc6 (ply 4). Registra traços e decisão de transporte, sem URL, token ou sessão integral. O controle original não pode ter FAIL mascarado pelo complementar. Janelas não alcançadas continuam INCONCLUSIVE; asserções de invariantes violadas continuam FAIL. A falta de ply 2 na primeira leitura é precondição experimental não alcançada, não prova de defeito.
+
+## Validação
+
+21 testes locais (late 15, safety 4, relógio/PGN 2), incluindo controles positivos e negativos do critério de retomada com eventos simulados. Sem execução integrada de Chromium/Firebase nesta entrega. A aprovação dos quatro cenários continua dependente da observação do fluxo integral; se aprovada, permanece explicitamente classificada como controle de transporte, não como reprodução natural de desconexão completa. Fingerprint, regras e lockfile intactos.

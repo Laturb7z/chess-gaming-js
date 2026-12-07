@@ -169,3 +169,16 @@ test('transporte independente: separa novo handshake, registra fechamento remoto
   const w={interrupted:{at:1}},c=make();attachIndependentTransport(c,url,w,()=>false,{Socket:FakeSocket,reconnectDelayMs:30});w.dispose();await new Promise(resolve=>setTimeout(resolve,60));assert.equal(FakeSocket.sockets.length,2);assert.equal(w.disposers.size,0);
  }finally{wire.dispose?.();if(old===undefined)delete process.env.BROWSER_AUDIT_ISOLATED;else process.env.BROWSER_AUDIT_ISOLATED=old;}
 });
+
+import {resumedTransport} from './exceptional-half-open.mjs';
+test('Fix8: aceita troca limpa do socket antigo apenas com retomada e nova geração estável',()=>{
+ const disconnected={event:'connection-state',timestamp:110,connected:false,connectionGeneration:2};
+ const restored={event:'connection-state',timestamp:1320,connected:true,connectionGeneration:3};
+ const events=[disconnected,restored];
+ const base={interrupted:{at:100},independentOpened:2,upstreamClosedAt:1318,upstreamClose:{id:1,at:1318,code:1005,wasClean:true,source:'remote-or-transport'},transportEvents:[{id:1,event:'upstream-open',at:50},{id:2,event:'route-open',at:115,resumeParameter:true},{id:2,event:'upstream-open',at:1316},{id:1,event:'upstream-close',at:1318},{id:2,event:'server-control',kind:'h',at:1318}]};
+ assert.deepEqual(resumedTransport(base,disconnected,restored,events),{mode:'resumed-replacement',id:2,generation:3,oldCloseCode:1005});
+ assert.deepEqual(resumedTransport({...base,upstreamClosedAt:null,upstreamClose:null,transportEvents:base.transportEvents.filter(v=>v.event!=='upstream-close')},disconnected,restored,events),{mode:'parallel-upstream',id:2,generation:3});
+ for(const changes of [{transportError:'upstream-error'},{upstreamReleasedAt:1310},{independentOpened:1},{upstreamClose:{...base.upstreamClose,source:'scenario-cleanup'}},{upstreamClose:{...base.upstreamClose,wasClean:false}},{upstreamClose:{...base.upstreamClose,at:1200}},{transportEvents:base.transportEvents.filter(v=>v.event!=='server-control')},{transportEvents:base.transportEvents.map(v=>v.event==='route-open'?{...v,resumeParameter:false}:v)},{transportEvents:[...base.transportEvents,{id:2,event:'upstream-close',at:1400}]}])assert.equal(resumedTransport({...base,...changes},disconnected,restored,events),null);
+ assert.equal(resumedTransport(base,disconnected,{...restored,connectionGeneration:2},events),null);
+ assert.equal(resumedTransport(base,disconnected,restored,[...events,{event:'connection-state',timestamp:1500,connected:false,connectionGeneration:4}]),null);
+});
