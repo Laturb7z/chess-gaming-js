@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Executa harness/coordinator.mjs uma vez, em modo "baseline" (regras
-# originais, pré-Fase 1) ou "corrected" (regras corrigidas, padrão), dentro
+# Executa harness/coordinator.mjs uma vez, em modo baseline (original),
+# phase1 (controle aprovado) ou corrected (candidato Fase 2A), dentro
 # de um Firebase Realtime Database Emulator LOCAL e descartável.
 #
 # Cada chamada deste script inicia (via `firebase emulators:exec`) uma
@@ -11,13 +11,15 @@
 #
 # Uso:
 #   ./run-differential.sh baseline     # regras de fixtures/database.rules.baseline.json
-#   ./run-differential.sh corrected    # regras corrigidas (padrão do projeto)
+#   ./run-differential.sh phase1       # fixture da Fase 1 aprovada
+#   ./run-differential.sh corrected    # regras candidatas Fase 2A
 set -euo pipefail
-mode="${1:?uso: run-differential.sh baseline|corrected}"
+mode="${1:?uso: run-differential.sh baseline|phase1|corrected}"
 case "$mode" in
-  baseline)  export AUDIT_RULES_FILE="$(pwd)/fixtures/database.rules.baseline.json" ;;
-  corrected) unset AUDIT_RULES_FILE || true ;;
-  *) echo "modo desconhecido: $mode (use baseline|corrected)" >&2; exit 64 ;;
+  baseline)  unset AUDIT_PHASE1_BASELINE; export AUDIT_RULES_FILE="$(pwd)/fixtures/database.rules.baseline.json" ;;
+  phase1) export AUDIT_PHASE1_BASELINE=1 AUDIT_RULES_FILE="$(pwd)/fixtures/database.rules.phase1.json" ;;
+  corrected) unset AUDIT_RULES_FILE AUDIT_PHASE1_BASELINE ;;
+  *) echo "modo desconhecido: $mode (use baseline|phase1|corrected)" >&2; exit 64 ;;
 esac
 
 export CI=true FIREBASE_CLI_DISABLE_UPDATE_CHECK=true NO_PROXY=127.0.0.1,localhost

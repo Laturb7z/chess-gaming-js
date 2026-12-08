@@ -68,14 +68,8 @@ jobs:
           path: modules/audit-emulator/browser/artifacts/
           if-no-files-found: warn
 
-  # Fase 1 (fechamento estrutural de schema) — execução diferencial real no
-  # Firebase Realtime Database Emulator: Grupos A/B/C/D de
-  # modules/audit-emulator/harness/coordinator.mjs, rodados uma vez contra as
-  # regras ORIGINAIS (fixtures/database.rules.baseline.json, hash
-  # 269b326c...) e uma vez contra as regras CORRIGIDAS (database.rules.json,
-  # hash 55f0a09f...). Reaproveita o mesmo padrão de isolamento de rede do
-  # job acima (unshare --net); não duplica dependências — usa o
-  # package.json já existente em modules/audit-emulator.
+  # Regressão histórica + diferencial Fase 2A em três emuladores descartáveis.
+  # O nome e caminho do workflow continuam os mesmos da branch de auditoria.
   audit_integrated_differential:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -116,12 +110,17 @@ jobs:
       - name: Verify integrated synchronization controls (local unit tests)
         working-directory: .
         run: node --test modules/audit-emulator/harness/scenarios/common.test.mjs
+      - name: Verify Phase 2A schema (local tests)
+        working-directory: .
+        run: node --test modules/tests/schema-phase2a.test.mjs
       - name: Verify baseline-rules fixture provenance
         id: verify_fixture
         run: |
           expected='269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68'
           actual="$(sha256sum fixtures/database.rules.baseline.json | cut -d' ' -f1)"
           test "$actual" = "$expected" || { echo "hash divergente da fixture de regras originais: $actual"; exit 1; }
+          expected_phase1='55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1'
+          test "$(sha256sum fixtures/database.rules.phase1.json | cut -d' ' -f1)" = "$expected_phase1"
       - name: Differential run — ORIGINAL rules (isolated network, expect ACCEPTANCE in C1/C2/C4/C5)
         shell: bash
         run: |
@@ -135,7 +134,21 @@ jobs:
           '
           code=$?
           exit "$code"
-      - name: Differential run — CORRECTED rules / Fase 1 (isolated network, expect REJECTION in C1/C2/C4/C5)
+      - name: Differential run — PHASE 1 baseline (isolated network, expect ACCEPTANCE in E1-E7)
+        if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh phase1
+          '
+          code=$?
+          exit "$code"
+      - name: Differential run — CORRECTED rules / Fase 2A (isolated network, expect REJECTION in E1-E7)
         if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
         shell: bash
         run: |

@@ -32,3 +32,7 @@ implementar a Fase 1 — ver `FASE1-SCHEMA-CLOSURE.md`, raiz do repositório).
 - Deliberadamente contém a vulnerabilidade estrutural corrigida na Fase 1.
   Por isso fica isolado em `fixtures/`, com hash fixo e verificado, e não
   deve ser copiado, promovido ou referenciado fora deste fluxo de auditoria.
+
+## Controle da Fase 2A
+
+`database.rules.phase1.json` é a cópia byte a byte das regras da Fase 1 aprovadas na #31. SHA-256: `55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1`. Uso exclusivo no Emulator descartável com `run-differential.sh phase1`, nunca em produção. Não substitui a fixture original.

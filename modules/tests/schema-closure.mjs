@@ -288,3 +288,26 @@ for (const k of [L, A]) {
 console.log(`\n${failures === 0 ? 'TODOS OS CENÁRIOS ST-01..ST-20 (exceto ST-12D) SAÍRAM COMO ESPERADO.' : failures + ' CENÁRIO(S) COM RESULTADO INESPERADO — ver acima.'}`);
 console.log('ST-12D (remoção administrativa) não é simulável por este interpretador — ver FASE1-SCHEMA-CLOSURE.md.');
 process.exitCode = failures === 0 ? 0 : 1;
+
+// Fase 2A: usa as mesmas expressões literais de .write/.validate, comparando
+// a fixture da Fase 1 com o candidato. Não altera a matriz histórica ST.
+const phase1=JSON.parse(fs.readFileSync(path.join(__dirname,'../audit-emulator/fixtures/database.rules.phase1.json'),'utf8')).rules.rooms.$roomId;
+let phase2Failures=0;
+const phase2Cases=[
+ ['E1',n=>{n.match.state.auditInvalidField=true;}],
+ ['E2',n=>{n.match.timeline[0].auditInvalidField=true;}],
+ ['E3',n=>{n.match.timeline[0].state.auditInvalidField=true;}],
+ ['E4',n=>{n.match.timeline[0].historyDeltas.auditInvalidField=true;}],
+ ['E5',n=>{n.match.timeline[0].historyDeltas.moveHistory.auditInvalidField=true;}],
+ ['E6',n=>{n.match.timeline[0].historyLengths={auditInvalidField:true};}],
+ ['E7',n=>{advanceMove(n,3,'black');n.match.state.auditInvalidField=true;}],
+ ['E8',n=>{advanceMove(n,3,'black');}]
+];
+for(const [id,mutate] of phase2Cases){
+ const d=ready();d.match.timeline[0].historyDeltas={moveHistory:{base:-1,length:0,tailLength:0}};
+ const n=clone(d);mutate(n);const a=check(phase1,d,n,'W'),b=check(RULES,d,n,'W');
+ const expected=id==='E8';const ok=a.ok&&b.ok===expected&&(expected||b.errs.some(e=>e.includes('auditInvalidField')));
+ console.log(`[fase2a] ${id} ${ok?'OK':'FALHA'}: fase1=${a.ok} candidato=${b.ok}`,ok?'':JSON.stringify({a,b}));
+ if(!ok)phase2Failures++;
+}
+if(phase2Failures)process.exitCode=1;

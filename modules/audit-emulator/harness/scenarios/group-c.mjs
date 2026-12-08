@@ -51,17 +51,14 @@
 // a chamada está correta. Continua pendente, registrado explicitamente.
 
 import assert from 'node:assert/strict';
+import { auditRulesMode } from '../rules-mode.mjs';
 import { start, publish, read, verify, call, pass } from './common.mjs';
 
-// Verdadeiro quando o coordinator foi instruído (via AUDIT_RULES_FILE) a
-// carregar um conjunto de regras diferente do corrigido pela Fase 1 — usado
-// para o controle diferencial pedido em RC-05. Nesse modo, o comportamento
-// ESPERADO se inverte: a escrita estrutural deve ser ACEITA (reproduzindo a
-// vulnerabilidade original), não rejeitada.
-const BASELINE = Boolean(process.env.AUDIT_RULES_FILE);
-const MODE_NOTE = BASELINE
-  ? '[modo diferencial: regras indicadas por AUDIT_RULES_FILE, não as corrigidas da Fase 1]'
-  : '[regras corrigidas da Fase 1]';
+// Somente o baseline original permite campos extras em timeControl/match.
+// O baseline Fase 1 mantém o fechamento e exercita o Grupo C como o candidato.
+const MODE = auditRulesMode();
+const BASELINE = MODE === 'original';
+const MODE_NOTE = `[modo de regras: ${MODE}]`;
 
 async function rawWrite(ctx, side, path, value, mode = 'update') {
   const probe = await call(ctx, side, { type: 'raw-write', path, value, mode });

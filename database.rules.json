@@ -83,13 +83,251 @@
             ".validate": "newData.isNumber() && newData.val() > 0 && (!data.exists() || newData.val() >= data.val())"
           },
           "state": {
+            "pieces": {
+              ".validate": "true"
+            },
+            "chessVariant": {
+              ".validate": "true"
+            },
+            "chess960Position": {
+              ".validate": "true"
+            },
+            "currentPlayer": {
+              ".validate": "true"
+            },
+            "currentPlayer2": {
+              ".validate": "true"
+            },
+            "enPassantTarget": {
+              ".validate": "true"
+            },
+            "WkingMoved": {
+              ".validate": "true"
+            },
+            "BkingMoved": {
+              ".validate": "true"
+            },
+            "WKrookMoved": {
+              ".validate": "true"
+            },
+            "WQrookMoved": {
+              ".validate": "true"
+            },
+            "BKrookMoved": {
+              ".validate": "true"
+            },
+            "BQrookMoved": {
+              ".validate": "true"
+            },
+            "moveHistory": {
+              ".validate": "true"
+            },
+            "capturedPieces": {
+              ".validate": "true"
+            },
             "gameOver": {
               ".validate": "newData.isBoolean() && (!data.exists() || data.val() != true || newData.val() == true)"
+            },
+            "gameResult": {
+              ".validate": "true"
+            },
+            "gameTermination": {
+              ".validate": "true"
+            },
+            "gameRound": {
+              ".validate": "true"
+            },
+            "initialTimeSetting": {
+              ".validate": "true"
+            },
+            "incrementTimeSetting": {
+              ".validate": "true"
+            },
+            "gameId": {
+              ".validate": "true"
+            },
+            "resultRegistered": {
+              ".validate": "true"
+            },
+            "halfmoveClock": {
+              ".validate": "true"
+            },
+            "positionHistory": {
+              ".validate": "true"
+            },
+            "drawOfferAvailable": {
+              ".validate": "true"
+            },
+            "clockState": {
+              ".validate": "true"
+            },
+            "checkmateTitle": {
+              ".validate": "true"
+            },
+            "checkmateWinnerText": {
+              ".validate": "true"
+            },
+            "checkmateOverlayVisible": {
+              ".validate": "true"
+            },
+            "$other": {
+              ".validate": "false"
             }
           },
           "timeline": {
             "$entry": {
-              ".validate": "newData.hasChildren(['ply','state'])"
+              ".validate": "newData.hasChildren(['ply','state'])",
+              "ply": {
+                ".validate": "true"
+              },
+              "state": {
+                "pieces": {
+                  ".validate": "true"
+                },
+                "chessVariant": {
+                  ".validate": "true"
+                },
+                "chess960Position": {
+                  ".validate": "true"
+                },
+                "currentPlayer": {
+                  ".validate": "true"
+                },
+                "currentPlayer2": {
+                  ".validate": "true"
+                },
+                "enPassantTarget": {
+                  ".validate": "true"
+                },
+                "WkingMoved": {
+                  ".validate": "true"
+                },
+                "BkingMoved": {
+                  ".validate": "true"
+                },
+                "WKrookMoved": {
+                  ".validate": "true"
+                },
+                "WQrookMoved": {
+                  ".validate": "true"
+                },
+                "BKrookMoved": {
+                  ".validate": "true"
+                },
+                "BQrookMoved": {
+                  ".validate": "true"
+                },
+                "moveHistory": {
+                  ".validate": "true"
+                },
+                "capturedPieces": {
+                  ".validate": "true"
+                },
+                "gameOver": {
+                  ".validate": "true"
+                },
+                "gameResult": {
+                  ".validate": "true"
+                },
+                "gameTermination": {
+                  ".validate": "true"
+                },
+                "gameRound": {
+                  ".validate": "true"
+                },
+                "initialTimeSetting": {
+                  ".validate": "true"
+                },
+                "incrementTimeSetting": {
+                  ".validate": "true"
+                },
+                "gameId": {
+                  ".validate": "true"
+                },
+                "resultRegistered": {
+                  ".validate": "true"
+                },
+                "halfmoveClock": {
+                  ".validate": "true"
+                },
+                "positionHistory": {
+                  ".validate": "true"
+                },
+                "drawOfferAvailable": {
+                  ".validate": "true"
+                },
+                "clockState": {
+                  ".validate": "true"
+                },
+                "checkmateTitle": {
+                  ".validate": "true"
+                },
+                "checkmateWinnerText": {
+                  ".validate": "true"
+                },
+                "checkmateOverlayVisible": {
+                  ".validate": "true"
+                },
+                "piecesPacked": {
+                  ".validate": "true"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              },
+              "historyLengths": {
+                "moveHistory": {
+                  ".validate": "true"
+                },
+                "positionHistory": {
+                  ".validate": "true"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              },
+              "historyDeltas": {
+                "moveHistory": {
+                  "base": {
+                    ".validate": "true"
+                  },
+                  "length": {
+                    ".validate": "true"
+                  },
+                  "tailLength": {
+                    ".validate": "true"
+                  },
+                  "tail": {
+                    ".validate": "true"
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  }
+                },
+                "positionHistory": {
+                  "base": {
+                    ".validate": "true"
+                  },
+                  "length": {
+                    ".validate": "true"
+                  },
+                  "tailLength": {
+                    ".validate": "true"
+                  },
+                  "tail": {
+                    ".validate": "true"
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  }
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              },
+              "$other": {
+                ".validate": "false"
+              }
             }
           },
           "turnStartedAt": {
