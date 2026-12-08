@@ -44,17 +44,33 @@ export function freshTransport(wire,disconnected,restored,events){
  return {mode:'fresh-independent-session',id:route.id,generation:restored.connectionGeneration};
 }
 
-// Um encerramento legítimo pelo onDisconnect pode tornar a janela de avanço
-// impossível. Só classifica como janela não demonstrada quando há evidência
-// independente de término, match intacto, UI correspondente e nenhuma publicação.
-export function lostAdvanceWindow({previous,remote,whiteEvents,whiteUI,oldClose,advanceStartedAt}) {
+// Um encerramento pelo onDisconnect pode tornar a janela de avanço impossível.
+// O ramo interrupted/abandon do lobby chama onOutcome antes de receive-outcome.
+// Nesse ramo, a UI e o arquivo confirmado são evidências independentes do log.
+export function confirmedAbandonArchive(stored, whiteHistory) {
+ const record=stored?.records?.[0],stats=stored?.stats?.pvp;
+ return Boolean(stored?.registered?.length===1&&stored.records?.length===1&&
+  record?.id&&stored.registered[0]===record.id&&record.mode==='online'&&record.result==='1-0'&&
+  record.finalState?.gameOver===true&&record.finalState.gameResult==='1-0'&&
+  record.finalState.gameTermination==='Brancas venceram por abandono'&&
+  isDeepStrictEqual(record.finalState.moveHistory?.map(m=>m.san),['e4','e5'])&&
+  isDeepStrictEqual(whiteHistory,['e4','e5'])&&
+  stats?.played===1&&stats.whiteWins===1&&stats.blackWins===0&&stats.draws===0);
+}
+
+export function lostAdvanceWindow({previous,remote,whiteEvents,whiteUI,oldClose,advanceStartedAt,roomCode,whiteArchive,whiteHistory}) {
  const received=whiteEvents?.find(v=>v.event==='receive-outcome'&&v.ply===2&&v.outcome?.type==='abandon'&&v.outcome.loser==='black'&&v.timestamp>=oldClose?.at);
- return Boolean(oldClose?.source==='remote-or-transport'&&oldClose.wasClean===true&&
-  previous?.status==='ready'&&!previous.outcome&&previous.match?.ply===2&&
-  remote?.status==='interrupted'&&remote.terminal===true&&remote.rejoinable===false&&
+ const priorState=whiteEvents?.some(v=>v.event==='receive-state'&&v.roomCode===roomCode&&v.side==='white'&&v.round===previous?.match?.round&&v.ply===2&&v.turn==='white'&&v.timestamp<=oldClose?.at);
+ const archiveConfirmed=Boolean(roomCode&&priorState&&confirmedAbandonArchive(whiteArchive,whiteHistory));
+ return Boolean(oldClose?.source==='remote-or-transport'&&oldClose.wasClean===true&&Number.isFinite(oldClose.at)&&Number.isFinite(advanceStartedAt)&&
+  previous?.status==='ready'&&!previous.outcome&&previous.match?.ply===2&&previous.match.turn==='white'&&
+  remote?.status==='interrupted'&&remote.terminal===true&&remote.rejoinable===false&&remote.round===previous.round&&
   remote.interruptedBy==='black'&&remote.departureKind==='disconnected'&&remote.outcome?.type==='abandon'&&remote.outcome.loser==='black'&&
-  isDeepStrictEqual(remote.match,previous.match)&&received&&whiteUI?.overlays?.some(o=>o.label==='opponent-left-title'&&o.text.includes('VITÓRIA POR ABANDONO'))&&
-  !whiteEvents.some(v=>v.event==='invalidate-match'||v.event==='reconciliation-blocked-ui'||(v.event==='publish-start'&&v.nextPly>=3&&v.timestamp>=advanceStartedAt)));
+  isDeepStrictEqual(remote.match,previous.match)&&(received||archiveConfirmed)&&whiteUI?.overlays?.some(o=>o.label==='opponent-left-title'&&o.text.includes('VITÓRIA POR ABANDONO'))&&
+  !whiteEvents.some(v=>v.event==='invalidate-match'||v.event==='reconciliation-blocked-ui'||
+   (v.event==='publish-start'&&v.nextPly>=3&&v.timestamp>=advanceStartedAt)||
+   (v.event==='receive-state'&&v.ply>2)||
+   (v.event==='receive-outcome'&&v.timestamp>=oldClose.at&&(v.ply!==2||v.outcome?.type!=='abandon'||v.outcome.loser!=='black'))));
 }
 
 // Sem interação forçada, sem alterações na página; coleta somente evidência local.
@@ -133,9 +149,19 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
   const beforeMove=await events();assert(!beforeMove.some(v=>v.event==='reconciliation-recovered-ui'||v.event==='reconciliation-confirmed'));
   e.stage='opponent-advance';advanceBase=after;advanceStartedAt=Date.now();
   const captureAdvance=async()=>{
-   const remote=await read(),whiteEvents=await diagnostics(a),whiteUI=await inspectPage(a);
-   e.advanceObservation={remote:{status:remote.status,ply:remote.match?.ply,turn:remote.match?.turn,outcome:remote.outcome??null,departureKind:remote.departureKind??null,terminal:remote.terminal??null,rejoinable:remote.rejoinable??null,interruptedBy:remote.interruptedBy??null,matchPreserved:isDeepStrictEqual(remote.match,advanceBase.match)},whiteUI,whiteEvents:whiteEvents.slice(-25),blackUI:await inspectPage(b),blackEvents:(await events()).slice(-25),whiteHistory:await history(a),blackHistory:await history(b)};
-   return lostAdvanceWindow({previous:advanceBase,remote,whiteEvents,whiteUI,oldClose:wire.upstreamClose,advanceStartedAt});
+   let remote=await read(),whiteEvents=await diagnostics(a),whiteUI=await inspectPage(a),whiteHistory=await history(a),whiteArchive=null;
+   const candidate=()=>!freshHandshake&&wire.upstreamClose?.wasClean===true&&wire.upstreamClose.source==='remote-or-transport'&&
+    remote?.status==='interrupted'&&remote.terminal===true&&remote.outcome?.type==='abandon'&&remote.outcome.loser==='black'&&
+    isDeepStrictEqual(remote.match,advanceBase.match)&&whiteUI.overlays.some(o=>o.label==='opponent-left-title'&&o.text.includes('VITÓRIA POR ABANDONO'));
+   if(candidate()){
+    // Arquivo assíncrono: somente observa, sem repetir clique, publicação ou resultado.
+    whiteArchive=await observed(async()=>{const x=await storage(a);return confirmedAbandonArchive(x,whiteHistory)?x:null;},5000);
+    if(!whiteArchive)whiteArchive=await storage(a);
+    remote=await read();whiteEvents=await diagnostics(a);whiteUI=await inspectPage(a);whiteHistory=await history(a);
+   }
+   const archiveConfirmed=confirmedAbandonArchive(whiteArchive,whiteHistory);
+   e.advanceObservation={remote:{status:remote.status,round:remote.round,ply:remote.match?.ply,turn:remote.match?.turn,outcome:remote.outcome??null,departureKind:remote.departureKind??null,terminal:remote.terminal??null,rejoinable:remote.rejoinable??null,interruptedBy:remote.interruptedBy??null,matchPreserved:isDeepStrictEqual(remote.match,advanceBase.match)},whiteUI,whiteEvents:whiteEvents.slice(-25),blackUI:await inspectPage(b),blackEvents:(await events()).slice(-25),whiteHistory,blackHistory:await history(b),whiteArchive:whiteArchive?{registered:whiteArchive.registered.length,records:whiteArchive.records.length,stats:whiteArchive.stats.pvp,results:whiteArchive.records.filter(Boolean).map(r=>({result:r.result,termination:r.finalState?.gameTermination,san:r.finalState?.moveHistory?.map(m=>m.san)})),confirmed:archiveConfirmed}:null};
+   return !freshHandshake&&lostAdvanceWindow({previous:advanceBase,remote,whiteEvents,whiteUI,oldClose:wire.upstreamClose,advanceStartedAt,roomCode:code,whiteArchive,whiteHistory});
   };
   // A leitura anterior ao handshake não garante que o onDisconnect antigo
   // ainda não vai encerrar a sala. Registra a condição antes de clicar.
