@@ -114,6 +114,7 @@ jobs:
         working-directory: .
         run: node modules/scripts/build-fingerprint.mjs verify
       - name: Verify baseline-rules fixture provenance
+        id: verify_fixture
         run: |
           expected='269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68'
           actual="$(sha256sum fixtures/database.rules.baseline.json | cut -d' ' -f1)"
@@ -132,7 +133,7 @@ jobs:
           code=$?
           exit "$code"
       - name: Differential run — CORRECTED rules / Fase 1 (isolated network, expect REJECTION in C1/C2/C4/C5)
-        if: always()
+        if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
         shell: bash
         run: |
           set +e
