@@ -65,7 +65,7 @@ export async function runLateScenarios(h){
   e.stage='opponent-terminal';await resign(q.a);
   await until(async()=> (await q.read()).outcome?.type==='resign');
   await q.a.locator('#checkmate-overlay').waitFor({state:'visible',timeout:20000});
-  // Saída voluntária pela interface, enquanto a leitura da reconciliação de b permanece retida.
+  // Sai pela interface enquanto a leitura de b está retida.
   e.stage='opponent-leaves';await q.a.locator('#online-return-menu-btn').click();
   await q.a.locator('#game-menu').waitFor({state:'visible',timeout:20000});
   const exit=q.b.locator('#opponent-exited-return');
@@ -109,7 +109,7 @@ export async function runLateScenarios(h){
  {
  const record=r=>fullClose.push(r);
  const inconclusive=(id,reason,evidence={})=>record({id,status:'INCONCLUSIVE',reason,evidence});
- // C3/B3: uma tentativa experimental com perda da resposta real do socket local. Não cria erros, nem altera o valor retornado pelo SDK ou o estado remoto.
+ // C3/B3: interrompe resposta real, sem alterar SDK ou estado remoto.
  let q;const ev={};let classification=null,semantic=false,uncertainOK=false,lateOK=false,naturalAdvance=false;
  try{
   q=await pair({wire:true});await until(async()=> (await q.read()).match?.ply===0);const initial=await play(q,[[q.a,'e2','e4']]);await sameHistory(q,['e4']);const mark=(await diagnostics(q.b)).length;q.wire.arm={path:'/rooms/'+q.code,ply:2};await move(q.b,'e7','e5');
@@ -123,7 +123,7 @@ export async function runLateScenarios(h){
    record({id:'C3.1-inflight',status:'PASS',evidence:{...ev}});
    if(classification==='uncertain'){
     const blockedUI=await until(async()=> (await diagnostics(q.b)).slice(mark).find(v=>v.event==='reconciliation-blocked-ui'&&v.detail==='uncertain'),10000).catch(()=>null);
-    // Se a escrita realmente entrou, tenta um lance legítimo do adversário enquanto a reconciliação ainda está aberta.
+    // Se a escrita entrou, tenta avanço legítimo durante reconciliação.
     const early=await q.read();const interim=(await diagnostics(q.b)).slice(mark);
     if(blockedUI&&early.match?.ply===2&&!early.outcome&&!interim.some(v=>v.event==='reconciliation-confirmed'||v.event==='reconciliation-recovered-ui')&&JSON.stringify(await history(q.a))===JSON.stringify(['e4','e5'])){
      ev.advanceAttempted=true;await move(q.a,'g1','f3');await until(async()=> (await q.read()).match?.ply===3,5000).catch(()=>null);
@@ -135,7 +135,7 @@ export async function runLateScenarios(h){
      const connected=await until(async()=> (await diagnostics(q.b)).slice(mark).find(v=>v.event==='connection-state'&&v.connected===true&&v.timestamp>q.wire.interrupted.at),15000).catch(()=>null);
      ev.reconnected=Boolean(connected);ev.reconnectGeneration=connected?.connectionGeneration??null;
     }
-    // Espera limitada por evidência efetiva; reconexão do transporte não garante retomada da sala.
+    // Exige evidência da retomada da sala, não apenas do socket.
     await until(async()=>{const v=(await diagnostics(q.b)).slice(mark);return v.some(x=>x.event==='reconciliation-confirmed'&&['confirmed','confirmed-advanced'].includes(x.outcome));},12000).catch(()=>null);
     const after=(await diagnostics(q.b)).slice(mark);
     ev.reconciliationTrace=after.filter(v=>v.event.startsWith('reconciliation-')||v.event==='connection-state'||v.event==='receive-state'||v.event==='receive-outcome').map(v=>({event:v.event,timestamp:v.timestamp,kind:v.kind,detail:v.detail,reason:v.reason,outcome:typeof v.outcome==='string'?v.outcome:v.outcome?.type,ply:v.ply,freshPly:v.freshPly,connected:v.connected,connectedBefore:v.connectedBefore,connectedAfter:v.connectedAfter,connectionGeneration:v.connectionGeneration,connectivitySufficient:v.connectivitySufficient}));
@@ -163,7 +163,7 @@ export async function runLateScenarios(h){
  if(naturalAdvance&&lateOK)record({id:'C4.1-natural-advance',status:'PASS',evidence:{naturalMove:true,receivedDuringReconciliation:true,converged:true,ply:3}});
  else inconclusive('C4.1-natural-advance','avanço legítimo durante reconciliação não reproduzido e confirmado',ev);
  }
- // O controle original continua obrigatório: nenhum FAIL é mascarado pelo experimento adicional.
+ // Nenhum FAIL do controle original pode ser mascarado.
  const fallbackIds=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
  const eligible=!fullClose.some(r=>r.status==='FAIL')&&fallbackIds.some(id=>fullClose.some(r=>r.id===id&&r.status==='INCONCLUSIVE'));
  let extra=eligible?await runHalfOpen(h):{};

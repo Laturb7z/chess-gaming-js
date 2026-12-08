@@ -42,7 +42,7 @@ export function getChess960BackRank(index, color) {
   return getChess960Position(index).map(piece => `${piece}-${suffix}`);
 }
 
-// Planeja roque via consultas de ocupação e ataques, sem alterar o DOM. Colunas 0–7, tanto o rei quanto a torre já podem estar na casa destinada do roque
+// Planeja o roque sem DOM, inclusive com peças já no destino.
 export function planChess960Castle({ color, side, kingCol, rookCol, at, attacked,
   kingHasMoved = false, rookHasMoved = false }) {
   if (!['white', 'black'].includes(color) || !['king', 'queen'].includes(side)) return null;
@@ -64,7 +64,7 @@ export function planChess960Castle({ color, side, kingCol, rookCol, at, attacked
     while (result[result.length - 1] !== b) result.push(result[result.length - 1] + step);
     return result;
   };
-  // As casas percorridas devem estar vazias, exceto pelas duas peças envolvidas no roque (Rei, Torre)
+  // Exige caminho livre, exceto rei e torre do roque.
   for (const col of new Set([...line(kingCol, kingTo), ...line(rookCol, rookTo)])) {
     const occupant = at(row, col);
     if (occupant && !(col === kingCol && occupant === king) &&
@@ -82,7 +82,7 @@ export function planChess960Castle({ color, side, kingCol, rookCol, at, attacked
   };
 }
 
-// Aplica e executa ao tabuleiro uma jogada previamente validada, vai de acordo com o DOM
+// Aplica ao DOM um roque previamente validado.
 export function applyChess960Castle(plan, squareAt) {
   if (!plan || typeof squareAt !== 'function') return false;
   const { row, king, rook, kingFrom, rookFrom, kingTo, rookTo } = plan;

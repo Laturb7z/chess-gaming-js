@@ -1,4 +1,4 @@
-// Calcula SHA-256 canônico dos cinco módulos críticos com caminho, tamanho e marcador normalizado; embute identidade própria por arquivo para detectar builds mistos. Uso e limites em modules/README.md.
+// Gera SHA-256 canônico dos cinco módulos críticos.
 
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -31,7 +31,7 @@ function readNormalized(relPath) {
   if (current !== PLACEHOLDER && !HASH_PATTERN.test(current)) {
     throw new Error(`${relPath} tem um BUILD_FINGERPRINT em formato inesperado: "${current}"`);
   }
-  // Normaliza de volta ao marcador para o cálculo — nunca calcula sobre um hash já inserido.
+  // Normaliza o marcador antes de calcular o hash.
   const normalized = content.replace(FIELD_PATTERN, `export const BUILD_FINGERPRINT = '${PLACEHOLDER}';`);
   return { absPath, content, normalized, embedded: current };
 }

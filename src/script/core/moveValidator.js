@@ -2,7 +2,7 @@
 
 // Chess Gaming JS v1.1.1
 
-// Validador de lances sem DOM, usado no PvP online para que cada cliente confira os estados do adversário
+// Valida lances online independentemente do DOM.
 import { getChess960Position } from '../chess960/chess960.js';
 
 const KIND = { Pawn: 'P', Knight: 'N', Bishop: 'B', Rook: 'R', Queen: 'Q', King: 'K' };
@@ -203,7 +203,7 @@ function castlingMoves(pos) {
   return result;
 }
 
-// Aplica o lance sem registrar histórico, usado na geração de lances legais e no perft
+// Aplica lance sem histórico para geração legal e perft.
 export function applyMoveRaw(pos, move) {
   const board = pos.board.map(row => row.slice());
   const moved = {
@@ -263,7 +263,7 @@ export function legalMoves(pos) {
   });
 }
 
-// Direitos de roque no mesmo formato da chave de posição do jogo (coluna da torre ou false)
+// Representa direitos de roque pela coluna da torre ou false.
 function castlingRights(pos) {
   return ['white', 'black'].flatMap(color => ['K', 'Q'].map(side => {
     if (pos.moved[color].king || pos.moved[color][side]) return false;
@@ -302,7 +302,7 @@ export function repetitionCount(pos) {
   return history.filter(item => item === key).length;
 }
 
-// Mesma regra do jogo: sem peças além dos reis, um único cavalo/bispo ou apenas bispos de mesma cor de casa
+// Material insuficiente: reis, um menor ou bispos da mesma cor de casa.
 function insufficientMaterial(board) {
   const rest = [];
   for (let row = 0; row < 8; row++) {
@@ -350,7 +350,7 @@ function boardKeys(board) {
   return sortedPieceKeys(list);
 }
 
-// Converte as peças do snapshot em chaves comparáveis, devolve null se o snapshot for malformado
+// Normaliza peças do snapshot; rejeita formato inválido.
 function snapshotKeys(pieces) {
   if (!Array.isArray(pieces) || pieces.length > 32) return null;
   const list = [];
@@ -379,7 +379,7 @@ export function findMoveToSnapshot(pos, snapshot) {
   return { ok: false, reason: 'lance-ilegal' };
 }
 
-// Confere um snapshot que deve ser sucessor legal da posição e valida o resultado declarado
+// Valida sucessor legal e resultado declarado.
 export function validateSuccessor(pos, snapshot, { expiredSides = [] } = {}) {
   const found = findMoveToSnapshot(pos, snapshot);
   if (!found.ok) return found;
@@ -389,7 +389,7 @@ export function validateSuccessor(pos, snapshot, { expiredSides = [] } = {}) {
   return { ok: true, next, move: found.move };
 }
 
-// O resultado declarado só vale se o tabuleiro, o relógio local ou uma reivindicação real o justificarem
+// Valida o resultado pelo tabuleiro, relógio ou reivindicação.
 export function checkClaimedResult(pos, snapshot, expiredSides = []) {
   const claimed = snapshot?.gameOver === true;
   if (!claimed) return { ok: true };
@@ -406,7 +406,7 @@ export function checkClaimedResult(pos, snapshot, expiredSides = []) {
   return { ok: false, reason: 'resultado-nao-justificado' };
 }
 
-// Valores de roque e en passant derivados dos lances validados, no formato usado pelo jogo
+// Deriva roque e en passant dos lances validados.
 export function derivedGameFlags(pos) {
   return {
     WkingMoved: pos.moved.white.king,

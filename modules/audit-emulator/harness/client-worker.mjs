@@ -1,4 +1,4 @@
-// Cliente isolado por cor: valida configuração, loader e TCP dos emuladores antes de importar o lobby real e inicializá-lo.
+// Cliente por cor, com preflight antes do lobby real.
 import { installNetworkBarrier } from './network-barrier.mjs';
 import { probeTcp } from './probe-tcp.mjs';
 import {
@@ -8,8 +8,7 @@ import {
 import { createStubEnvironment } from './dom-stub.mjs';
 import { createDiagnosticCollector } from '../diagnostics.mjs';
 
-const side = process.argv[2]; // 'white' | 'black' — determina só o papel no cenário, nunca é
-                               // repassado ao Firebase como identidade: cada processo se autentica anonimamente, de forma independente, via o Auth Emulator.
+const side = process.argv[2];
 
 function send(msg) { if (process.send) process.send(msg); }
 function fail(code, detail) { send({ type: 'fatal', code, detail: String(detail) }); process.exitCode = 1; process.exit(1); }
@@ -21,7 +20,7 @@ try {
   validateLocalOnly();
   installNetworkBarrier();
 
-  // Passo 5 — nunca tenta importar o SDK sem antes confirmar que há algo real do outro lado.
+  // Confirma disponibilidade dos emuladores antes de importar o SDK.
   const [dbUp, authUp] = await Promise.all([
     probeTcp(AUDIT_DB_HOST, AUDIT_DB_PORT, 3000),
     probeTcp(AUDIT_AUTH_HOST, AUDIT_AUTH_PORT, 3000)
@@ -32,10 +31,10 @@ try {
   fail('preflight-startup', error);
 }
 
-// O lobby real é importado somente após o preflight; o loader redireciona o CDN para shims conectadas aos emuladores.
+// Importa o lobby real após redirecionar o CDN para shims locais.
 const { auditAuth } = await import('./firebase-shim-auth.mjs');
 const {
-  auditDatabase, get, ref, set, goOffline, goOnline,
+  auditDatabase, get, ref, set, update, goOffline, goOnline,
   setOffsetInjection, clearOffsetInjection,
   armTransactionGate, releaseTransactionGate,
   armReadGate, releaseReadGate,
@@ -46,16 +45,16 @@ const originalDebug = console.debug.bind(console);
 console.debug = (...args) => { if (!collector.accept(args[0])) originalDebug(...args); };
 const { setupOnlineLobby } = await import('../../../src/script/systems/onlineLobby.js');
 
-// A3.2 usa orçamento curto configurável para expiração real; os padrões continuam 300000 ms e incremento de 5000 ms.
+// A3.2: orçamento curto configurável para expiração real.
 const initialTimeMs = Number(process.env.AUDIT_INITIAL_TIME_MS) || 300000;
 const incrementTimeMs = Number(process.env.AUDIT_INCREMENT_TIME_MS ?? 5000);
 const env = createStubEnvironment({ playerName: `auditoria-${side}`, initialTime: initialTimeMs, incrementTime: incrementTimeMs });
 env.setColor('white');
 
-let api = null;           // { publishState, reconcilePublication, onlineAction, ... } — ver onReady
-let lastState = null;     // último payload recebido via onState
-let lastOutcome = null;   // último payload recebido via onOutcome
-const log = [];           // registro cronológico de tudo que os callbacks reais reportaram
+let api = null;
+let lastState = null;
+let lastOutcome = null;
+const log = [];
 const note = (event, data) => { const entry = { t: Date.now(), event, data }; log.push(entry); send({ type: 'event', entry }); };
 
 setupOnlineLobby({
@@ -73,14 +72,14 @@ setupOnlineLobby({
   onReconnectDeclined: () => note('reconnect-declined', {})
 });
 
-// Protocolo IPC: criação/ingresso, publicação, reconciliação, ações, conectividade, offset, gates de transação/leitura, diagnósticos e encerramento.
+// IPC de sala, publicação, reconciliação e controles de auditoria.
 process.on('message', async msg => {
   try {
     switch (msg?.type) {
       case 'create-room': {
         env.elements.nameInput.value = `auditoria-${side}`;
         env.elements.create.click();
-        // create.addEventListener é assíncrono (await no corpo real); aguardamos o próximo tick em que input.value for preenchido ou um prazo razoável, sem reimplementar a lógica.
+        // Aguarda a criação assíncrona sem reimplementar o lobby.
         const code = await waitFor(() => env.elements.roomCodeInput.value || null, 8000);
         send({ type: 'reply', id: msg.id, ok: Boolean(code), code });
         break;
@@ -118,7 +117,7 @@ process.on('message', async msg => {
         send({type:'reply', id:msg.id, ok:true});
         break;
       }
-      // Controles experimentais da shim alteram apenas offset ou momento da chamada/entrega real, nunca fabricam resultados.
+      // Shims controlam offset ou entrega, sem fabricar resultados.
       case 'set-offset-injection': {
         setOffsetInjection(msg.ms);
         send({type:'reply', id:msg.id, ok:true});
@@ -168,6 +167,37 @@ process.on('message', async msg => {
         send({type:'reply',id:msg.id,ok:true,denied,errorCode,before,after,endpoint:target.toString()});
         break;
       }
+      // Generalização de 'rules-negative-probe' para a Fase 1 (fechamento de
+      // schema): escreve diretamente num subcaminho da PRÓPRIA sala do
+      // cliente (rooms/{api.roomCode}/<msg.path>) — como um atacante externo
+      // faria por fora de publishState/onlineLobby.js — e relata se o
+      // servidor rejeitou (permission_denied) ou aceitou. msg.mode: 'set'
+      // sobrescreve o nó inteiro, 'update' aplica um merge raso (ex.: injetar
+      // um único campo desconhecido sem tocar nos demais). Nunca mascara uma
+      // rejeição por outro motivo: qualquer erro que não seja
+      // permission_denied é relançado, exatamente como em
+      // 'rules-negative-probe'.
+      case 'raw-write': {
+        if (!api) throw new Error('raw-write indisponível: onReady ainda não disparou (sem sala/roomCode).');
+        // msg.path vazio/'' aponta para a raiz da própria sala (rooms/{roomCode}),
+        // usado pelo Grupo C para reproduzir um update() multi-caminho ancorado
+        // na raiz (ex.: {'timeControl/campo': valor}), e não apenas um update
+        // de subcaminho — ver group-c.mjs (RC-05).
+        const target = ref(auditDatabase(), msg.path ? `rooms/${api.roomCode}/${msg.path}` : `rooms/${api.roomCode}`);
+        const before = (await get(target)).val();
+        let denied = false, errorCode = null;
+        try {
+          if (msg.mode === 'update') await update(target, msg.value);
+          else await set(target, msg.value);
+        } catch (error) {
+          errorCode = String(error.code || error.message);
+          denied = /permission[_ -]?denied/i.test(errorCode);
+          if (!denied) throw error;
+        }
+        const after = (await get(target)).val();
+        send({ type: 'reply', id: msg.id, ok: true, denied, errorCode, before, after, endpoint: target.toString() });
+        break;
+      }
       case 'read-room': {
         const room = (await get(ref(auditDatabase(), `rooms/${api.roomCode}`))).val();
         send({type:'reply', id:msg.id, ok:!!room, room});
@@ -182,7 +212,7 @@ process.on('message', async msg => {
         break;
       }
       case 'die-unexpectedly': {
-        // Usado SOMENTE por testes de infraestrutura (equivalente de P09 com um cliente real em vez do filho fictício de preflight.mjs) — nunca por um cenário dos Grupos A/B.
+        // Controle de infraestrutura com cliente real, fora dos grupos A/B.
         process.exit(66);
         break;
       }

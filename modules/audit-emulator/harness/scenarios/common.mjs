@@ -11,7 +11,7 @@ export function states(){
  } return out;
 }
 export async function call(ctx,side,msg){const r=await ctx.request(ctx.supervisor,side,msg); assert(r.ok,JSON.stringify(r)); return r;}
-// raw preserva respostas ok:false para cenários de falha esperada; call continua exigindo sucesso.
+// raw aceita falhas esperadas; call exige sucesso.
 export async function raw(ctx,side,msg){return ctx.request(ctx.supervisor,side,msg);}
 export async function read(ctx,side='black'){return (await call(ctx,side,{type:'read-room'})).room;}
 // Aguarda evento real da shim por polling de 50 ms, respeitando timeoutMs.
@@ -24,7 +24,7 @@ export async function waitForShimEvent(ctx,side,predicate,timeoutMs=5000){
   }
   return false;
 }
-// Aguarda confirmação real da reconexão pelo diagnóstico connection-state; goOnline() sozinho não comprova conectividade.
+// Exige diagnóstico real de reconexão; goOnline não basta.
 export const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function diagnostics(ctx,side='white'){return (await call(ctx,side,{type:'diagnostics'})).events;}
 export async function waitConnection(ctx,side,connected,mark,timeoutMs=8000){
@@ -38,8 +38,8 @@ export async function waitConnection(ctx,side,connected,mark,timeoutMs=8000){
   return null;
 }
 export async function waitReconnected(ctx,side,mark){return (await waitConnection(ctx,side,true,mark))!==null;}
-export async function setup(ctx){const created=await call(ctx,'white',{type:'create-room'}); await call(ctx,'black',{type:'join-room',code:created.code}); const ids=await Promise.all(['white','black'].map(side=>call(ctx,side,{type:'wait-room',code:created.code}))); assert(ids[0].uid&&ids[1].uid&&ids[0].uid!==ids[1].uid); const room=await read(ctx); assert.equal(room.status,'ready'); assert.equal(room.players.white.uid,ids[0].uid); assert.equal(room.players.black.uid,ids[1].uid); for(const side of ['white','black']) { const deadline=Date.now()+8000; let connected=false; while(Date.now()<deadline){const d=await call(ctx,side,{type:'diagnostics'}); connected=d.events.filter(e=>e.event==='connection-state').at(-1)?.connected===true; if(connected)break; await new Promise(r=>setTimeout(r,100));} assert(connected,'Conexão não confirmada: '+side); } console.log('[P08] identidades distintas e sala local confirmada',created.code); return room;}
+export async function setup(ctx){const created=await call(ctx,'white',{type:'create-room'}); await call(ctx,'black',{type:'join-room',code:created.code}); const ids=await Promise.all(['white','black'].map(side=>call(ctx,side,{type:'wait-room',code:created.code}))); assert(ids[0].uid&&ids[1].uid&&ids[0].uid!==ids[1].uid); const room=await read(ctx); assert.equal(room.status,'ready'); assert.equal(room.players.white.uid,ids[0].uid); assert.equal(room.players.black.uid,ids[1].uid); for(const side of ['white','black']) { const deadline=Date.now()+8000; let connected=false; while(Date.now()<deadline){const d=await call(ctx,side,{type:'diagnostics'}); connected=d.events.filter(e=>e.event==='connection-state').at(-1)?.connected===true; if(connected)break; await new Promise(r=>setTimeout(r,100));} assert(connected,'Conexão não confirmada: '+side); } console.log('[P08] identidades distintas e sala local confirmada',created.code); room.code=created.code; /* usado pelo Grupo D (RC-08) para operações administrativas fora das regras; não é um campo gravado no banco. */ return room;}
 export async function publish(ctx,side,state,round=0){return call(ctx,side,{type:'publish',state,round,origin:'integrated-audit'});}
-export async function start(ctx){await setup(ctx);const s=states(); assert.equal((await publish(ctx,'white',s[0])).result,'committed'); await call(ctx,'white',{type:'action',kind:'start-clock'}); const room=await read(ctx); assert.equal(room.match.ply,0); assert(room.match.turnStartedAt>0); return {s,room};}
+export async function start(ctx){const {code}=await setup(ctx);const s=states(); assert.equal((await publish(ctx,'white',s[0])).result,'committed'); await call(ctx,'white',{type:'action',kind:'start-clock'}); const room=await read(ctx); assert.equal(room.match.ply,0); assert(room.match.turnStartedAt>0); return {s,room:{...room,code}};}
 export function verify(before,after,state,side){assert.equal(after.round,before.round);assert.equal(after.match.ply,before.match.ply+1);assert.equal(after.match.turn,state.currentPlayer);assert(samePublishedState(after.match.state,state));assert(after.match.turnStartedAt>=before.match.turnStartedAt);const own=side==='white'?'budgetWhite':'budgetBlack',other=side==='white'?'budgetBlack':'budgetWhite';assert.equal(after.match[other],before.match[other]);const expected=before.match[own]-(after.match.turnStartedAt-before.match.turnStartedAt)+before.timeControl.incrementTime;assert(after.match[own]<=expected&&after.match[own]>=expected-3000);}
 export const pass=detail=>({status:'pass',detail});

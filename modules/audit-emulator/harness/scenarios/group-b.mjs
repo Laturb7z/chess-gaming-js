@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {start,setup,call,raw,publish,read,waitForShimEvent,waitReconnected,waitConnection,diagnostics,sleep,verify,pass} from './common.mjs';
 import {samePublishedState} from '../../../../src/script/systems/onlinePublication.js';
 
-// B3: coordena goOffline real na entrada do runTransaction; o gate não prova que a transação já estava em trânsito.
+// B3: goOffline na entrada da transação não comprova envio em voo.
 async function runB3(ctx){
   const {s,room}=await start(ctx);
   const mark=(await diagnostics(ctx)).length;

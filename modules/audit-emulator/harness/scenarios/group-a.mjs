@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {start,publish,read,verify,call,diagnostics,sleep,pass} from './common.mjs';
 import {samePublishedState} from '../../../../src/script/systems/onlinePublication.js';
 
-// A3 cobre rejeição estrutural; A3.1, rejeição temporal recuperável; A3.2, expiração real antes ou durante publicação.
+// A3: rejeição estrutural, recuperação temporal e expiração real.
 
 function clockFields(room){const m=room.match;return {round:room.round,ply:m.ply,turn:m.turn,turnStartedAt:m.turnStartedAt,budgetWhite:m.budgetWhite,budgetBlack:m.budgetBlack,timeControl:room.timeControl,outcome:room.outcome??null};}
 export const groupAScenarios=[
@@ -11,7 +11,7 @@ export const groupAScenarios=[
 
 {id:'A3',group:'A',classification:'synthetic-injection',label:'Rejeição estrutural por rodada inválida (guard de aplicação, nunca permission-denied do servidor)',async run(ctx){const {s,room}=await start(ctx);const r=await publish(ctx,'white',s[1],999);assert.equal(r.result,'rejected');assert.equal(r.detail.cause,'estado-inicial-invalido');assert(samePublishedState(room.match,(await read(ctx)).match));return pass('Guard estrutural (round divergente) rejeita antes de qualquer tentativa de transação real; distinto, por desenho, de A3.1 (rejeição real do servidor) e A3.2 (expiração real).');}},
 
-// A3.1: offset sintético somente no listener real, três rejeições pelo emulador com orçamento positivo, restauração do offset e recuperação sem alterar o estado remoto.
+// A3.1: três rejeições reais com offset sintético e orçamento positivo.
 {
 id:'A3.1',group:'A',classification:'synthetic-temporal-condition-real-transaction',
 label:'Rejeição recuperável real (permission-denied) sob serverTimeOffset sinteticamente corrompido; orçamento real positivo o tempo todo',
@@ -56,7 +56,7 @@ async run(ctx){
 }
 },
 
-// A3.2: aguarda expiração real com orçamento curto, sem offset sintético, e verifica publicação/timeout após o prazo.
+// A3.2: expiração real com orçamento curto, sem offset sintético.
 ...['white','black'].map(side=>({
 id:side==='white'?'A3.2':'A3.2b',group:'A',classification:'real-transaction',
 label:side==='white'?'Expiração real estimada antes do primeiro lance':'Expiração real estimada após e4 confirmado',

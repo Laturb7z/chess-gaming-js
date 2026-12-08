@@ -31,7 +31,7 @@ export function isValidBishopMove(currentRow, currentCol, newRow, newCol, board 
     isPathClear(currentRow, currentCol, newRow, newCol, board);
 }
 
-// MOVIMENTAÇÃO DA TORRE: Verifica se o movimento do torre ocorre na horizontal e vertical
+// Valida movimentos da torre.
 export function isValidRookMove(currentRow, currentCol, newRow, newCol, board = document) {
   return (
     currentRow === newRow ||
@@ -39,7 +39,7 @@ export function isValidRookMove(currentRow, currentCol, newRow, newCol, board = 
   ) && isPathClear(currentRow, currentCol, newRow, newCol, board);
 }
 
-// MOVIMENTAÇÃO DA DAMA: Verifica se o movimento da dama ocorre na horizontal, vertical e diagonal
+// Valida movimentos da dama.
 export function isValidQueenMove(currentRow, currentCol, newRow, newCol, board = document) {
   const rowDiff = Math.abs(newRow - currentRow);
   const colDiff = Math.abs(newCol - currentCol);
@@ -51,7 +51,7 @@ export function isValidQueenMove(currentRow, currentCol, newRow, newCol, board =
   ) && isPathClear(currentRow, currentCol, newRow, newCol, board);
 }
 
-// MOVIMENTAÇÃO DO PEÃO: Verifica se o movimento do peão respeita suas regras de movimentação
+// Valida movimentos do peão.
 export function isValidPawnMove(
   piece,
   currentRow,
@@ -114,7 +114,7 @@ export function isValidPawnMove(
   return false;
 }
 
-// MOVIMENTAÇÃO DO REI BRANCO: Verifica se o movimento do rei branco respeita suas regras de movimentação
+// Valida movimentos do rei branco.
 export function isValidWhiteKingMove(startRow, startCol, endRow, endCol, board = document) {
   const rowDiff = Math.abs(endRow - startRow);
   const colDiff = Math.abs(endCol - startCol);
@@ -155,7 +155,7 @@ export function isValidWhiteKingMove(startRow, startCol, endRow, endCol, board =
   return false;
 }
 
-// MOVIMENTAÇÃO DO REI PRETO: Verifica se o movimento do rei preto respeita suas regras de movimentação
+// Valida movimentos do rei preto.
 export function isValidBlackKingMove(startRow, startCol, endRow, endCol, board = document) {
   const rowDiff = Math.abs(endRow - startRow);
   const colDiff = Math.abs(endCol - startCol);

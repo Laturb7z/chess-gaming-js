@@ -49,7 +49,7 @@ async function publish(uid,{offline=0,database=db[uid]}={}){
   return {...current,match:{...m,ply,turn,state,timeline:[...m.timeline,{ply,state}],updatedAt:Math.max(Date.now(),m.updatedAt),turnStartedAt:serverTimestamp(),[key]:Math.max(0,m[key]-Math.max(0,Date.now()+1500-m.turnStartedAt)+(current.timeControl.incrementTime||0))}};
  },{applyLocally:false});
  try{const result=await bounded(p,10000);const ended=Date.now(); if(offline&&(!injected||!restored||ended-offlineAt<offline))throw new Error('INCONCLUSIVO: desconexão não comprovada durante operação');
- // compara o timestamp efetivamente persistido, pois a estimativa local de serverTimestamp no snapshot da transação pode divergir alguns ms.
+ // Compara timestamp persistido, não a estimativa local.
  let confirmed=result.snapshot, persisted=null;
  if(result.committed){confirmed=await bounded(get(r),5000);persisted=confirmed.val()?.match?.turnStartedAt??null;}
  console.log('Transação',JSON.stringify({uid,callbacks:calls,retries:Math.max(0,calls-1),committed:result.committed,durationMs:ended-started,lastAttempt,persisted,deltaLastAttemptMs:typeof persisted==='number'?persisted-lastAttempt:null,deltaCompletionMs:typeof persisted==='number'?persisted-ended:null}));
@@ -59,7 +59,7 @@ async function publish(uid,{offline=0,database=db[uid]}={}){
 await test('20 publicações alternadas',async()=>{await fresh();for(let i=0;i<20;i++){const r=await publish(i%2?'B':'W');assert.equal(r.committed,true);}assert.equal((await read()).match.ply,22);});
 for(const delay of [250,2000,4000])await test(`offline durante callback ${delay} ms`,async()=>{await fresh();const base=Date.now();let result;try{result=await publish('W',{offline:delay});}catch(e){if(!/permission.denied/i.test(String(e)))throw e;throw new Error('INCONCLUSIVO: rejeição após tentativa offline; verificar logs');}const d=await read();assert.equal(d.match.ply,result?.committed?3:2);if(!result?.committed)throw new Error('INCONCLUSIVO: operação offline sem commit');if(result?.committed){const t=d.match.turnStartedAt;assert.equal(typeof t,'number');assert.ok(Number.isFinite(t));console.log('Janela temporal',JSON.stringify({delay,base,persisted:t,deltaBaseMs:t-base}));assert.ok(Math.abs(t-base)<10000,'Timestamp fora da janela plausível de 10 s');}});
 await test('duas transações concorrentes do mesmo lado',async()=>{await fresh();const r=await Promise.allSettled([publish('W'),publish('W',{database:independent})]);console.log(r.map(x=>x.status==='fulfilled'?x.value.committed:String(x.reason)));assert.equal((await read()).match.ply,3);assert.equal(r.filter(x=>x.status==='fulfilled'&&x.value.committed).length,1);});
-// Publicações rápidas sob desconexão injetada; não executa premove.js. Duração total não equivale ao gap: deltaLastAttemptMs estima o gap somente quando há timestamp confirmado (lido de volta do servidor, ver publish()). Uma rejeição encerra a sequência.
+// Publicações rápidas sem premove.js; gap usa timestamp confirmado.
 const PREMOVE_INTEGRATION_TIME_CONTROLS = [
   { label: '5+0', initialTime: 300000, incrementTime: 0 },
   { label: '5+5', initialTime: 300000, incrementTime: 5000 },

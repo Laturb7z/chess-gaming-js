@@ -62,7 +62,7 @@ function isWithinBoard(row, col) {
     col >= 0 && col < 8;
 }
 
-// CAMINHO DAS PEÇAS Verifica se não existem peças bloqueando o caminho entre duas casas
+// Verifica se o caminho entre duas casas está livre.
 function isPathClear(
   startRow,
   startCol,
@@ -103,7 +103,7 @@ function isPathClear(
   return true;
 }
 
-// COORDENADAS DO TABULEIRO Converte as posições do tabuleiro para coordenadas de xadrez
+// Converte posições em coordenadas de xadrez.
 function getChessCoordinates(row, col) {
   const chessColumns = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
   const chessRow = 8 - row;
@@ -165,7 +165,7 @@ function isPromotionRow(row, pieceColor) {
     (isBlack && row === 7);
 }
 
-// VERIFICAÇÃO DE PEÇAS Verifica se não existem peças do tipo e cor informados no tabuleiro
+// Verifica ausência de peças do tipo e cor informados.
 function isPieceMoved(color, type, board = document) {
   const pieces = board.querySelectorAll(
     `.chess-piece.${color}[data-type="${type}"]`

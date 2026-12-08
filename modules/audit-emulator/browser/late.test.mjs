@@ -47,7 +47,7 @@ test('D4: mate do louco é sequência legal e termina 0-1',()=>{
  assert.deepEqual(boardOutcome(pos),{over:true,result:'0-1',reason:'checkmate'});
 });
 
-// Executa o trecho real de consolidação recebido, com dependências controladas. Não substitui o teste integrado D4 (DOM, listener, IndexedDB e PGN).
+// Testa consolidação real isoladamente; não substitui D4 integrado.
 import {runInNewContext} from 'node:vm';
 test('D4: consolidação do resultado remoto exige posição terminal validada e não duplica registros',()=>{
  const source=readFileSync(new URL('../../../src/script/chess-game.js',import.meta.url),'utf8');
@@ -62,7 +62,7 @@ test('D4: consolidação do resultado remoto exige posição terminal validada e
  }
 });
 
-// C2: executa a função real de restauração e o ramo real de recuperação com contexto controlado. Não substitui a cobertura de navegador: nenhum snapshot privado é removido no jogo real.
+// C2 local testa restauração; não injeta falha no navegador.
 test('C2: snapshot ausente impede restauração e mantém bloqueio; snapshot confirmado restaura',()=>{
  const source=readFileSync(new URL('../../../src/script/chess-game.js',import.meta.url),'utf8');
  const start=source.indexOf('  function restoreLastConfirmedOnlineState() {');

@@ -46,10 +46,10 @@ assert.equal(confirmsPublishedState(room, 2, 1, { ...state, clock: 9 }), false);
 assert.equal(confirmsPublishedState(null, 2, 1, state), false);
 console.log('Classificação e confirmação: 13 verificações aprovadas.');
 
-// Regressão de classificação: permission_denied é rejeição definitiva; falha de comunicação mantém resultado incerto.
+// Distingue rejeição definitiva de falha de comunicação.
 const throwing = error => async () => { throw error; };
 
-// Rejeição definitiva do servidor, em variações de código/mensagem — deve virar 'rejected'.
+// Rejeição definitiva por código ou mensagem resulta em rejected.
 const permissionDeniedVariants = [
   { code: 'PERMISSION_DENIED' },
   { code: 'permission_denied' },
@@ -64,7 +64,7 @@ for (const fields of permissionDeniedVariants) {
   assert.equal(result, 'rejected', `permission_denied (${JSON.stringify(fields)}) deveria classificar como 'rejected', veio '${result}'`);
 }
 
-// Falha de comunicação genuína (sem relação com permission_denied) — deve continuar 'uncertain', preservando o fluxo de reconciliação (reconsulta ao servidor) para esse caso.
+// Falha de comunicação mantém uncertain e exige reconciliação.
 const communicationFailures = [
   new Error('network error'),
   Object.assign(new Error('transport closed'), { code: 'NETWORK_ERROR' }),
@@ -76,13 +76,13 @@ for (const error of communicationFailures) {
   assert.equal(result, 'uncertain', `falha de comunicação (${error.code || error.message}) deveria continuar 'uncertain', veio '${result}'`);
 }
 
-// isCurrent() torna-se falso durante o erro: sempre 'obsolete', independentemente do tipo de erro.
+// Contexto obsoleto prevalece sobre qualquer erro.
 assert.equal(
   await runPublicationTransaction(throwing(Object.assign(new Error(), { code: 'PERMISSION_DENIED' })), () => {}, () => false),
   'obsolete'
 );
 
-// onError (hook de instrumentação) é chamado com o erro bruto e a classificação final, nos dois ramos, e uma falha dentro do próprio onError nunca deve derrubar a classificação.
+// Falhas no hook onError não alteram a classificação.
 {
   const calls = [];
   const err = Object.assign(new Error('permission_denied'), { code: 'PERMISSION_DENIED' });
@@ -102,7 +102,7 @@ assert.equal(
   assert.equal(result, 'uncertain');
 }
 
-// Latência variável / reexecução do callback da transação: simula o SDK chamando o callback várias vezes antes de convergir (ex.: disputa/retry), incluindo uma rejeição local legítima (update retorna undefined) no meio das tentativas — deve continuar sendo tratada como 'rejected' normalmente, sem relação alguma com o caminho de permission_denied.
+// Simula callbacks repetidos e rejeição local sem permission_denied.
 assert.equal(
   await runPublicationTransaction(simulate({ attempt: 1 }, { attempt: 2 }, { attempt: 3 }), x => x.attempt === 3 ? x : undefined, live),
   'committed'

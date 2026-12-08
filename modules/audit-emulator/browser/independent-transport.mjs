@@ -1,13 +1,13 @@
 import {allowed} from './safety.mjs';
 import {attachHalfOpen} from './half-open.mjs';
 
-// Registra apenas metadados de transporte; nunca URL integral, token, payload ou session ID.
+// Registra metadados, sem URLs completas, tokens ou sessões.
 function trace(wire,id,event,extra={}) {
  const list=wire.transportEvents??=[];
  if(list.length<128)list.push({id,event,at:Date.now(),...extra});
 }
 
-// Um novo handshake é um experimento separado, nunca uma mudança de presença. A URL só pode apontar para o emulador autorizado, antes e depois da transformação.
+// Handshake controlado: valida destino local antes e depois.
 export function upstreamTarget(raw,fresh=false){
  if(!allowed(raw,true))throw Error('independent transport unavailable');
  const url=new URL(raw);if(fresh)url.searchParams.delete('ls');
@@ -16,7 +16,7 @@ export function upstreamTarget(raw,fresh=false){
 }
 const helloSessions=new WeakMap();
 
-// Socket de saída independente, exclusivamente para o emulador. Um atraso limitado na primeira reconexão separa a janela sem novo handshake da janela após o handshake.
+// Socket local independente; atraso separa janelas de reconexão.
 export function attachIndependentTransport(client,url,wire,violated,{Socket=globalThis.WebSocket,reconnectDelayMs=1200}={}) {
  if(!allowed(url,true)||process.env.BROWSER_AUDIT_ISOLATED!=='1'||typeof Socket!=='function')throw Error('independent transport unavailable');
  const id=wire.transportSequence=(wire.transportSequence??0)+1;

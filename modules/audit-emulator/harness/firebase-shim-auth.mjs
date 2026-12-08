@@ -1,4 +1,4 @@
-// Conecta ao Auth Emulator antes de devolver a instância; persistência em memória por processo não equivale à persistência do navegador.
+// Conecta ao Auth Emulator com persistência em memória por processo.
 import { initializeAuth as realInitializeAuth, connectAuthEmulator, inMemoryPersistence } from 'firebase/auth';
 export * from 'firebase/auth';
 import { AUDIT_AUTH_HOST, AUDIT_AUTH_PORT, validateLocalOnly, assertAuditModeActive } from './config.mjs';

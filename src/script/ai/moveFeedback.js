@@ -39,7 +39,7 @@ export function scoreToWinChance(score) {
   return 1 / (1 + Math.exp(-score.value / 170));
 }
 
-// bestBefore: melhor avaliação antes do lance; playedAfter: avaliação após o lance. Ambas pelas brancas
+// Avaliações antes e depois do lance, pela perspectiva branca.
 export function classifyMove({ bestBefore, playedAfter, color, isBestMove = false } = {}) {
   if (!['white', 'black'].includes(color)) return null;
   const before = scoreToWinChance(bestBefore);
@@ -69,7 +69,7 @@ export function classifyMove({ bestBefore, playedAfter, color, isBestMove = fals
   };
 }
 
-// Brilhante: lance ótimo, peça valiosa capturada em seguida e avaliação ainda favorável
+// Brilhante: lance ótimo, sacrifício aceito e avaliação favorável.
 export function classifyBrilliantSacrifice({ feedback, before, after, reply, beforeScore, replyScore, color } = {}) {
   if (!feedback || !['best', 'great', 'excellent'].includes(feedback.category) ||
     feedback.winChanceLoss > 1.5 || !before?.pieces || !after?.pieces || !reply?.pieces) return feedback;
@@ -113,7 +113,7 @@ export function classifyBrilliantSacrifice({ feedback, before, after, reply, bef
   if (materialLoss < 2) return feedback;
 
 
-  // Não considera brilhante um sacrifício realizado quando o jogador já tinha vantagem praticamente decisiva
+  // Exclui sacrifícios brilhantes em vantagem decisiva.
   const previousChance = scoreToWinChance(beforeScore);
 
   if (previousChance === null) return feedback;

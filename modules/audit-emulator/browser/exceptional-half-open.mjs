@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // O histórico visual usa símbolos distintos para brancas e pretas.
 export const continuationVisualHistory=Object.freeze(['e4','e5','♘f3','♞c6']);
 
-// Uma retomada real pode substituir o socket antigo sem abandonar a sala. Exige evidência positiva da nova sessão de transporte, não apenas ausência de erro.
+// Retomada exige evidência positiva de novo transporte.
 export function resumedTransport(wire, disconnected, restored, events) {
  if(!disconnected||!restored||disconnected.connected!==false||restored.connected!==true||
     !Number.isInteger(disconnected.connectionGeneration)||!Number.isInteger(restored.connectionGeneration)||
@@ -25,7 +25,7 @@ export function resumedTransport(wire, disconnected, restored, events) {
 }
 
 
-// Controle de sessão nova: não presume que remover ls seja suficiente. Exige hello real com sessão distinta e mantém o upstream original vivo até o fim do cenário.
+// Exige hello de sessão distinta e upstream original ativo.
 export function freshTransport(wire,disconnected,restored,events){
  if(!disconnected||!restored||disconnected.connected!==false||restored.connected!==true||
     !Number.isInteger(disconnected.connectionGeneration)||!Number.isInteger(restored.connectionGeneration)||
@@ -43,7 +43,7 @@ export function freshTransport(wire,disconnected,restored,events){
  return {mode:'fresh-independent-session',id:route.id,generation:restored.connectionGeneration};
 }
 
-// Controle complementar: o SDK e a sala continuam reais; a detecção de queda pelo servidor pode ser atrasada pelo proxy local. Só aprova o caminho efetivamente observado.
+// Proxy atrasa detecção de queda; aprova só o caminho observado.
 export async function runHalfOpen(h,{freshHandshake=false}={}){
  const {pair,until,sleep,diagnostics,board,move,shim,history,storage}=h;
  const ids=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
@@ -85,7 +85,7 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
   const firstRead=await observed(async()=>{const gate=await shim(b,'auditReadStatus');return gate?.arrived?gate:null;});e.heldRead=firstRead;
   if(!firstRead||firstRead.released||!independent()){e.interruptedBeforeReconnect=true;return finish();}
   if(firstRead.ply!==2)return finish();
-  // Observa a sala antes do novo handshake, sem modificar presença ou liberar a leitura.
+  // Observa a sala antes do handshake, sem alterar presença ou leitura.
   const beforeReconnect=await read();e.beforeReconnectObservation={at:Date.now(),status:beforeReconnect.status,ply:beforeReconnect.match?.ply??null,outcome:beforeReconnect.outcome?.type??null};
   if(beforeReconnect.status!=='ready'||beforeReconnect.outcome||beforeReconnect.match?.ply!==2)return finish();
   e.stage='reconnect';
@@ -110,7 +110,7 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
   if(!receive||!await transportOK())return finish();
   const held=await shim(b,'auditReadStatus');assert(held?.arrived&&!held.released);assert.equal(held.ply,firstRead.ply);assert(!(await events()).some(v=>v.event==='reconciliation-confirmed'));
   e.stage='release';e.releasedAt=Date.now();await shim(b,'auditReleaseRead');
-  // A leitura iniciada desconectado não pode liberar a partida, mesmo se o socket retomou.
+  // Leitura iniciada desconectado não libera a partida após reconexão.
   const firstVerdict=await observed(async()=> (await events()).find(v=>v.event==='reconciliation-blocked'||v.event==='reconciliation-confirmed'||v.event==='reconciliation-recovered'||v.event==='reconciliation-invalidated'),5000);
   e.firstVerdict=firstVerdict?{event:firstVerdict.event,reason:firstVerdict.reason,freshPly:firstVerdict.freshPly,connectivitySufficient:firstVerdict.connectivitySufficient}:null;
   await captureTrace();if(!firstVerdict)return finish();

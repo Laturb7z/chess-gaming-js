@@ -1,4 +1,4 @@
-// Regressão das rejeições de premove: avalia regras reais com modelo local e compara fronteiras das margens, sequências e controles de segurança; não substitui o Emulator.
+// Compara regras temporais localmente; não substitui o Emulator.
 
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -78,7 +78,7 @@ function check(d, n, uid) {
 }
 
 const SW = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-aaaaaaaaaaaa', SB = 'b'.repeat(8) + '-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
-// over permite incluir os campos de resultado e encerramento da fixture R1 sem ignorar sobrescritas.
+// Permite sobrescrever campos de resultado na fixture R1.
 const mkState = (cp, hist, over = {}) => ({
   currentPlayer: cp, gameOver: false, gameResult: '*',
   gameTermination: 'Partida em andamento', moveHistory: hist, resultRegistered: false, ...over
@@ -103,13 +103,13 @@ function ready({ ply, turnStartedAt, budgetWhite, budgetBlack, incrementTime = 0
   };
 }
 
-// Replica a fórmula de publishState com margem parametrizada para cobrir 1500/2250/2750 ms.
+// Replica a fórmula de publicação com as três margens.
 function clientPublishedBudget({ prevBudget, turnStartedAt, clientEstimatedNow, incrementTime, margin }) {
   const elapsedClient = Math.max(0, clientEstimatedNow + margin - turnStartedAt);
   return Math.max(0, prevBudget - elapsedClient + incrementTime);
 }
 
-// Previsão independente, direta a partir do texto da regra (ver cabeçalho), para comparar com o resultado real do motor — serve de documentação executável da fórmula, não de atalho para burlá-la.
+// Previsão independente para comparar com as regras reais.
 function predictedAccepted({ prevBudget, turnStartedAt, trueServerNow, incrementTime, published }) {
   const trueFormula = prevBudget - (trueServerNow - turnStartedAt) + incrementTime;
   return published >= trueFormula - 3000 && published <= trueFormula;
@@ -124,7 +124,7 @@ function T(label, expectAccepted, meta, mkData, mut, uid) {
   results.push({ label, expectAccepted, got: r.ok, meta, errs: r.errs, w: r.w });
 }
 
-// Varredura das fronteiras temporais por controle de tempo e margem, incluindo valores adjacentes de 1 ms.
+// Varre fronteiras temporais com precisão de 1 ms.
 const TIME_CONTROLS = [
   { label: '1+0', initialTime: 60000, incrementTime: 0 },
   { label: '1+1', initialTime: 60000, incrementTime: 1000 },
@@ -136,7 +136,7 @@ const TIME_CONTROLS = [
   { label: '10+0', initialTime: 600000, incrementTime: 0 },
   { label: '10+5', initialTime: 600000, incrementTime: 5000 }
 ];
-// gap = trueServerNow - clientEstimatedNow; janela de aceitação [margem - 3000, margem].
+// gap = trueServerNow - clientEstimatedNow; janela: [margem - 3000, margem].
 const MARGINS = [1500, 2250, 2750];
 function gapsForMargin(margin) {
   const lower = margin - 3000, upper = margin;
@@ -181,7 +181,7 @@ for (const margin of MARGINS) {
   }
 }
 
-// Sequências de premoves das brancas, pretas e ambos os lados; cada publicação depende do estado anteriormente confirmado.
+// Cada premove depende do estado anterior confirmado.
 function simulateSequence({ label, timeControl, plies, fastSide, gapMs }) {
   const tc = TIME_CONTROLS.find(t => t.label === timeControl);
   let budgetWhite = tc.initialTime;
@@ -198,7 +198,7 @@ function simulateSequence({ label, timeControl, plies, fastSide, gapMs }) {
     const gap = isFast ? gapMs : 0; // só o lado "rápido" sofre o jitter sendo testado
     const clientEstimatedNow = trueServerNow - gap;
     const prevBudget = mover === 'white' ? budgetWhite : budgetBlack;
-    // Premove sempre publica como a PRIMEIRA tentativa (margem inicial, 1500ms) — retentativas só acontecem depois de uma classificação uncertain/rejected já ter sido observada, o que não é o caso aqui (sequência de lances bem-sucedidos).
+    // Usa margem inicial; retentativas exigem rejeição observada.
     const published = clientPublishedBudget({
       prevBudget, turnStartedAt, clientEstimatedNow, incrementTime: tc.incrementTime, margin: 1500
     });
@@ -227,7 +227,7 @@ function simulateSequence({ label, timeControl, plies, fastSide, gapMs }) {
     });
     if (!r.ok) {
       allAccepted = false;
-      // Interrompe a sequência na primeira rejeição: nenhum estado recusado pode servir de base para o próximo lance.
+      // Interrompe na primeira rejeição; não reutiliza estado recusado.
       break;
     }
     if (mover === 'white') budgetWhite = published; else budgetBlack = published;
@@ -248,7 +248,7 @@ for (const tc of TIME_CONTROLS) {
   }
 }
 
-// Controles negativos verificam que orçamento expirado e demais restrições continuam bloqueando escritas.
+// Verifica restrições de orçamento e demais guardas.
 {
   const tc = TIME_CONTROLS[2]; // 10+0
   NOW = BASE_NOW;
@@ -266,7 +266,7 @@ for (const tc of TIME_CONTROLS) {
   results.push({ label: 'sanidade: orçamento inflado além de qualquer gap plausível', expectAccepted: false, got: r.ok, meta: {}, errs: r.errs, w: r.w });
 }
 {
-  // Fixture R1: orçamento compatível com a regra temporal, histórico fictício e resultado terminal não confirmado pelo tabuleiro.
+  // R1: resultado fictício com orçamento estruturalmente válido.
   NOW = BASE_NOW;
   const d = ready({ ply: 2, turnStartedAt: BASE_NOW - 1000, budgetWhite: 599000, budgetBlack: 599000, incrementTime: 0, initialTime: 600000 });
   const n = clone(d);
@@ -274,7 +274,7 @@ for (const tc of TIME_CONTROLS) {
   n.match.state = mkState('black', ['x'], { gameOver: true, gameResult: '1-0', resultRegistered: true });
   n.match.timeline.push({ ply: 3, state: n.match.state });
   n.match.updatedAt = 9; n.match.turnStartedAt = BASE_NOW; n.match.budgetWhite = 598000;
-  // Confirma que o estado terminal de teste foi realmente incluído no newData publicado.
+  // Confirma o estado terminal fictício no newData.
   assert.equal(n.match.state.gameOver, true, 'fixture do [R1] não representa um mate forjado — gameOver não chegou ao newData');
   assert.equal(n.match.state.gameResult, '1-0', 'fixture do [R1] não representa um mate forjado — gameResult não chegou ao newData');
   assert.equal(n.match.state.resultRegistered, true, 'fixture do [R1] não representa um mate forjado — resultRegistered não chegou ao newData');

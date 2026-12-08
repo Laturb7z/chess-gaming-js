@@ -1,4 +1,4 @@
-// Preflight obrigatório P01–P10: verifica a infraestrutura antes dos grupos A/B e impede execução sobre configuração inválida.
+// P01–P10: preflight obrigatório da integração.
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -23,14 +23,14 @@ function runNode(args, env = {}) {
   });
 }
 
-// P01 — AUDIT_EMULATOR ausente. Sem --import nenhum: o próprio Node recusa a importação de uma URL http(s) como módulo ES sem --experimental-network-imports, mesmo sem nosso hook instalado. Isso é, por si só, uma primeira camada de "fail closed" que independe do nosso código.
+// P01: sem modo de auditoria, Node recusa imports HTTP.
 export async function checkP01() {
   const r = await runNode([PROBE_IMPORT, 'firebase-app.js'], { AUDIT_EMULATOR: '' });
   const blocked = r.code !== 0 && /IMPORT_BLOCKED/.test(r.stderr);
   return { id: 'P01', label: 'AUDIT_EMULATOR ausente → execução abortada', status: blocked ? 'pass' : 'fail', detail: r.stderr.trim() || r.stdout.trim() };
 }
 
-// P02 — loader não registrado (ou registrado mas inerte por falta de AUDIT_EMULATOR) → abortado antes de importar qualquer módulo de produção.
+// P02: loader ausente ou inativo impede import de produção.
 export async function checkP02() {
   const withoutImport = await runNode([PROBE_IMPORT, 'firebase-app.js'], { AUDIT_EMULATOR: '1' });
   const inertLoader = await runNode(['--import', REGISTER_LOADER, PROBE_IMPORT, 'firebase-app.js'], { AUDIT_EMULATOR: '' });
@@ -42,7 +42,7 @@ export async function checkP02() {
   };
 }
 
-// P03: recusa endereço remoto nas funções de validação, sem depender de resolução DNS.
+// P03: rejeita destinos remotos sem depender de DNS.
 export function checkP03() {
   const attempts = [
     () => assertLocalHost('chess-game-js-default-rtdb.firebaseio.com', 'teste'),
@@ -55,7 +55,7 @@ export function checkP03() {
   return { id: 'P03', label: 'Endereço/porta remotos rejeitados pela validação local', status: ok ? 'pass' : 'fail', detail: JSON.stringify(results) };
 }
 
-// P04/P05: sonda TCP detecta ausência do emulador antes da importação do SDK; indisponibilidade não comprova execução integrada.
+// P04/P05: sonda TCP confirma indisponibilidade, não integração.
 export async function checkP04_P05() {
   const [dbUp, authUp] = await Promise.all([
     probeTcp(AUDIT_DB_HOST, AUDIT_DB_PORT, 800),
@@ -82,12 +82,12 @@ export async function checkP07() {
   return { id: 'P07', label: 'Importação do CDN não reconhecida → falha explícita sem fallback de rede', status: blocked ? 'pass' : 'fail', detail: r.stderr.trim() };
 }
 
-// P08 — inicialização correta dos dois clientes com contextos independentes. Exige o SDK Firebase e ambos os emuladores reais.
+// P08: dois clientes independentes com SDK e emuladores reais.
 export function checkP08() {
   return { id: 'P08', label: 'Dois clientes com contextos independentes conectados aos emuladores', status: 'not_executable', detail: 'Exige o pacote npm "firebase" instalado e Auth+Database Emulator reais rodando.' };
 }
 
-// P09 — encerramento inesperado de um processo filho → coordenador encerra com segurança. Usa o MESMO supervisor (supervise.mjs) que coordinator.mjs usa de verdade para os clientes reais — aqui com dois filhos fictícios, sem nenhuma dependência do Firebase.
+// P09: filhos fictícios exercitam o supervisor real.
 export async function checkP09() {
   const dummy = join(HERE, 'dummy-child.mjs');
   const supervisor = startSupervisor([
@@ -110,7 +110,7 @@ export async function checkP09() {
   }
 }
 
-// P10: só autoriza cenários após os controles obrigatórios; a aprovação integrada exige SDK e emuladores reais.
+// P10: exige controles obrigatórios, SDK e emuladores reais.
 export function aggregatePreflight(results) {
   const blocking = results.filter(r => r.status === 'fail');
   const pending = results.filter(r => r.status === 'not_executable');

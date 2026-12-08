@@ -1,4 +1,4 @@
-// Coordenador: executa preflight obrigatório, inicia clientes isolados, orquestra grupos A/B e registra o relatório.
+// Executa preflight, clientes isolados e cenários A/B.
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -10,6 +10,8 @@ import { runPreflight, aggregatePreflight } from './preflight.mjs';
 import { startSupervisor } from './supervise.mjs';
 import { groupAScenarios } from './scenarios/group-a.mjs';
 import { groupBScenarios } from './scenarios/group-b.mjs';
+import { groupCScenarios } from './scenarios/group-c.mjs';
+import { groupDScenarios, cleanupGroupD } from './scenarios/group-d.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLIENT = join(HERE, 'client-worker.mjs');
@@ -42,19 +44,43 @@ async function main() {
     return;
   }
 
-  // P08 is a separate phase: actual room creation and distinct authenticated identities.
+  // P08: criação real de sala e identidades distintas.
   const results = [];
   let aborted = false;
-  const scenarios = [...groupAScenarios, ...groupBScenarios];
+  // Grupo D (RC-08, dados legados) só faz sentido sob as regras CORRIGIDAS da
+  // Fase 1 — seus cenários (ST-12A-D) testam especificamente a coexistência
+  // de dados poluídos de antes da correção com as regras já fechadas. Sob
+  // AUDIT_RULES_FILE (modo diferencial/baseline), nenhuma das expectativas de
+  // D1-D4 se aplica, então o grupo é omitido nesse modo.
+  const scenarios = [...groupAScenarios, ...groupBScenarios, ...groupCScenarios, ...(process.env.AUDIT_RULES_FILE ? [] : groupDScenarios)];
   const env = { AUDIT_EMULATOR: '1', NODE_OPTIONS: '' };
   // extraEnv permite orçamento curto no A3.2 sem alterar o padrão dos demais cenários.
   const spawnPair = (extraEnv = {}) => startSupervisor(['white','black'].map(id => ({id, command:process.execPath,args:['--import',REGISTER_LOADER,CLIENT,id],env:{...env,...extraEnv}})));
   const { setup } = await import('./scenarios/common.mjs');
   // Carrega explicitamente as regras no namespace de auditoria.
-  const rules = readFileSync(join(HERE,'../database.rules.json'),'utf8');
-  assert.equal(rules,readFileSync(join(HERE,'../../../database.rules.json'),'utf8'));
+  //
+  // AUDIT_RULES_FILE (opt-in, para o controle diferencial do RC-05 pedido na
+  // revisão cruzada): quando definido, substitui as regras corrigidas da
+  // Fase 1 pelas regras de um arquivo com hash conhecido (as regras ORIGINAIS,
+  // anteriores ao fechamento de schema), para provar — pela diferença real
+  // de comportamento no mesmo Emulator e com os mesmos cenários C1/C2 — que
+  // é o fechamento de schema desta Fase 1, e não alguma outra regra
+  // preexistente, que causa a rejeição. Nesse modo, as duas invariantes
+  // abaixo (cópias sincronizadas e hash das regras corrigidas) não se
+  // aplicam por definição e são puladas; use apenas para o controle
+  // diferencial, nunca como execução padrão.
+  const rulesOverride = process.env.AUDIT_RULES_FILE;
+  const rules = rulesOverride
+    ? readFileSync(rulesOverride, 'utf8')
+    : readFileSync(join(HERE, '../database.rules.json'), 'utf8');
   const hash = createHash('sha256').update(rules).digest('hex');
-  assert.equal(hash,'269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68');
+  if (rulesOverride) {
+    assert.equal(hash, '269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68', 'Hash das regras originais incompatível');
+    console.log(`[audit] AUDIT_RULES_FILE definido — modo diferencial, regras de ${rulesOverride} (hash ${hash}), hash original verificado; sincronismo da Fase 1 não aplicável.`);
+  } else {
+    assert.equal(rules, readFileSync(join(HERE, '../../../database.rules.json'), 'utf8'));
+    assert.equal(hash, '55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1');
+  }
   installNetworkBarrier();
   const { initializeTestEnvironment } = await import('@firebase/rules-unit-testing');
   const rulesEnv = await initializeTestEnvironment({projectId:AUDIT_PROJECT_ID,database:{host:AUDIT_DB_HOST,port:AUDIT_DB_PORT,rules}});
@@ -94,4 +120,4 @@ async function main() {
   process.exitCode = anyFail ? 1 : results.length !== scenarios.length || results.some(r=>r.status !== 'pass') ? 2 : 0;
 }
 
-main().catch(error => { console.error('[audit] Falha não tratada no coordenador:', error); process.exitCode = 1; });
+main().finally(cleanupGroupD).catch(error => { console.error('[audit] Falha não tratada no coordenador:', error); process.exitCode = 1; });

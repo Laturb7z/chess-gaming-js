@@ -1,4 +1,4 @@
-// Barreira de rede defensiva best-effort: bloqueia destinos externos nos mecanismos interceptados, mas não substitui isolamento externo nem cobre todo uso de node:net.
+// Barreira parcial de rede; não substitui isolamento externo.
 
 import http from 'node:http';
 import https from 'node:https';
@@ -7,7 +7,7 @@ import { AUDIT_DB_HOST, AUDIT_AUTH_HOST } from './config.mjs';
 const ALLOWED_HOSTS = new Set([AUDIT_DB_HOST, AUDIT_AUTH_HOST, 'localhost', '127.0.0.1', '::1', '[::1]']);
 
 function hostFromArgs(args) {
-  // http.request/get aceitam (url), (url, options), (options), (options, callback) etc. — cobrimos as formas realmente usadas pelo SDK do Firebase (URL/string e objeto de opções).
+  // Cobre os formatos HTTP de URL e opções utilizados pelo SDK.
   const first = args[0];
   if (typeof first === 'string') { try { return new URL(first).hostname; } catch { return null; } }
   if (first instanceof URL) return first.hostname;

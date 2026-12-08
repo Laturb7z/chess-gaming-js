@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {origin} from './safety.mjs';
 
-// Injeção pontual no estado privado de um cliente de teste via debugger Chromium. Não altera os bytes de produção, o código da função, o retorno ou o estado remoto.
+// CDP remove snapshot local sem alterar função, retorno ou servidor.
 export function restorationLine(source){
  const lines=source.split('\n');const start=lines.findIndex(l=>l.trim()==='function restoreLastConfirmedOnlineState() {');
  assert(start>=0);const hits=lines.map((l,i)=>l.trim()==='let confirmed = onlineReplaySnapshots.find(item => item.moveHistory?.length === targetPly);'?i:-1).filter(i=>i>=0);

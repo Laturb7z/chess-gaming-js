@@ -5,7 +5,7 @@
 import { samePublishedState } from './onlinePublication.js';
 
 // Fingerprint próprio do módulo.
-export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
+export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
 
 const histories = ['moveHistory', 'positionHistory'];
 
@@ -90,7 +90,7 @@ export function compactOnlineTimeline(timeline, currentState) {
   });
 }
 
-// Formato incremental: referências estáveis a snapshots anteriores, nunca ao estado futuro.
+// Referências incrementais apontam apenas para snapshots anteriores.
 export function appendCompactOnlineTimeline(timeline, previousState, previousPly, state, ply) {
   let entries = Object.values(timeline || {});
   const stable = entries.every(entry => entry?.state && !entry.historyLengths &&
@@ -117,7 +117,7 @@ export function appendCompactOnlineTimeline(timeline, previousState, previousPly
     }
     lengths.push(sizes);
   }
-  // Resolve apenas as cadeias necessárias, compartilhando prefixos durante esta operação.
+  // Resolve cadeias necessárias e compartilha prefixos.
   const memo = new Map();
   function resolve(index, key) {
     const id = `${index}:${key}`;

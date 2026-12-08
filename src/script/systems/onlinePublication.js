@@ -3,9 +3,9 @@
 // Chess Gaming JS v1.1.1
 
 // Fingerprint próprio do módulo.
-export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
+export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
 
-// Identidade local de uma publicação e comparação no formato persistido pelo Firebase.
+// Identifica e compara publicações no formato persistido.
 export function createPublicationGate() {
   let active = null;
   return {
@@ -42,7 +42,7 @@ export function samePublishedState(a, b) {
   return true;
 }
 
-// Somente no primeiro callback do primeiro lance: substitui uma estimativa local da âncora pela leitura inicial, sem aceitar outras divergências. O CAS do Firebase continua verificando a base real no servidor.
+// Rebase apenas da âncora inicial; o CAS valida a base real.
 export function canRebaseInitialClock(current, initial, nextPly, firstAttempt) {
   const cached = current?.match;
   const confirmed = initial?.match;
@@ -54,7 +54,7 @@ export function canRebaseInitialClock(current, initial, nextPly, firstAttempt) {
     samePublishedState({...current, match: {...cached, turnStartedAt: confirmed.turnStartedAt}}, initial));
 }
 
-// Reconhece permission_denied por código ou mensagem, independentemente de capitalização e separadores.
+// Reconhece permission_denied por código ou mensagem.
 function isPermissionDenied(error) {
   const normalize = value => String(value || '').toLowerCase().replace(/[^a-z]+/g, '_');
   const code = normalize(error?.code);
@@ -62,7 +62,7 @@ function isPermissionDenied(error) {
   return normalize(error?.message).includes('permission_denied');
 }
 
-// Distingue rejeição definitiva, ausência de cache e falha de comunicação de resultado incerto.
+// Distingue rejeição, cache ausente e resultado incerto.
 export async function runPublicationTransaction(run, update, isCurrent, onError) {
   let reason = 'uncertain';
   try {

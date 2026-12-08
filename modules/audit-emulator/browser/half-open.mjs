@@ -1,4 +1,4 @@
-// Transporte experimental local: perda da resposta no navegador, detecção tardia no servidor. Não cancela onDisconnect, não altera mensagens/dados, nem fabrica retorno do SDK.
+// Perde resposta real sem alterar mensagens, SDK ou onDisconnect.
 export function attachHalfOpen(ws, server, wire, violated, {now=Date.now, schedule=setTimeout, cancel=clearTimeout}={}) {
  const envelope=raw=>{try{const msg=JSON.parse(typeof raw==='string'?raw:raw.toString());return msg.t==='d'?msg.d:null;}catch{return null;}};
  let detached=false, closed=false, timer;

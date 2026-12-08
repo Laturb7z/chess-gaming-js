@@ -232,7 +232,7 @@ export function hasLegalMoves(color, canMovePiece) {
         if (row === currentRow && col === currentCol) {
           continue;
         }
-        // Roque não pode ser utilizado para escapar de xeque, a validação do roque será tratada separadamente
+        // O roque não permite escapar de xeque.
         if (
           piece.dataset.type.startsWith('King') &&
           Math.abs(col - currentCol) === 2
@@ -457,7 +457,7 @@ export function isShortCastleValid(
   ) {
     return false;
   }
-  // As casas F e G precisam estar vazias, nenhuma peça pode ocupar o caminho do roque curto
+  // Exige casas f e g livres para roque curto.
   for (const col of [5, 6]) {
     if (isOccupiedSquare(row, col)) {
       return false;

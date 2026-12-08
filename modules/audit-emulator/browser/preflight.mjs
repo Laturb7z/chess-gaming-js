@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';import {readFile,mkdir,writeFile} from '
 const results=[],violations=[],expected=[],served=new Map(),responseTasks=[],browserEvents=[];let browser,server,env;const contexts=[];let abortScheduled=false,violated=false;function violation(item){violated=true;violations.push(item);if(!abortScheduled){abortScheduled=true;queueMicrotask(()=>browser?.close().catch(()=>{}));}}const out='artifacts';const isolatedProbe=process.env.AUDIT_PROBE||'';await mkdir(out,{recursive:true});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 async function check(id,fn){try{const evidence=await fn();results.push({id,status:'PASS',evidence});}catch(e){results.push({id,status:'FAIL',error:String(e.name||'Error')});throw e;}}
-// Não exporta mensagens arbitrárias do navegador, URLs, tokens ou dados de autenticação.
+// Não exporta mensagens arbitrárias, URLs ou credenciais.
 function safeError(e){const message=String(e.message||'');const known=['Auth não inicializado','Database não inicializado','conexão falsa não observada','código de sala inesperado','operação nem pendente nem rejeitada','console sem erro de criação','botão não liberado'];if(known.includes(message))return message;if(/timeout/i.test(message))return 'timeout';if(/import|module/i.test(message))return 'module/import error';if(/execution context|evaluate/i.test(message))return 'browser evaluation error';if(e.name==='AssertionError')return 'assertion failed';return 'unexpected error';}
 // Verifica a disponibilidade real do endpoint local, sem simular respostas do SDK.
 async function databaseAvailability(){
@@ -27,7 +27,7 @@ async function context(probe=null,mode='normal',wire=null){const c=await browser
  if(wire?.mode==='half-open'){try{attachIndependentTransport(ws,url,wire,()=>violated);}catch{wire.transportError='independent-setup';ws.close();}return;}
  const serverSocket=ws.connectToServer();
  if(wire){
-  // Somente conexão local: observa a escrita real e interrompe a entrega de sua resposta.
+  // Observa escrita local real e interrompe sua resposta.
   const envelope=raw=>{try{const msg=JSON.parse(typeof raw==='string'?raw:raw.toString());return msg.t==='d'?msg.d:null;}catch{return null;}};
   ws.onMessage(raw=>{if(violated){ws.close();return;}const e=envelope(raw),body=e?.b;serverSocket.send(raw);if(wire.arm&&!wire.sent&&e?.a==='p'&&body?.p===wire.arm.path&&body?.d?.match?.ply===wire.arm.ply&&Number.isInteger(e.r)){wire.sent={request:e.r,at:Date.now(),ply:wire.arm.ply,socket:serverSocket};}});
   serverSocket.onMessage(raw=>{if(violated){ws.close();return;}const e=envelope(raw);if(wire.sent&&!wire.interrupted&&serverSocket===wire.sent.socket&&e?.r===wire.sent.request){wire.interrupted={at:Date.now(),ackObserved:true};serverSocket.close();ws.close();return;}ws.send(raw);});
@@ -64,7 +64,7 @@ try{
   try{
    const p=await stage('natural-load',()=>page(raw));
    await stage('natural-create',async()=>{await openLobby(p);await p.locator('input[name="online-color"][value="white"]').check();await p.locator('#create-online-room').click();});
-   // Usa evaluate com prazo explícito, sem depender de import() relativo no polling do Playwright.
+   // Usa evaluate com prazo explícito, sem import relativo no polling.
    const observation=await stage('natural-observe',()=>p.evaluate(async()=>{
     const a=await import(location.origin+'/__audit/auth.js');const d=await import(location.origin+'/__audit/database.js');
     const deadline=Date.now()+15000;while((!a.auditAuth()?.currentUser||!d.auditDatabase())&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
@@ -98,7 +98,7 @@ try{
  await check('PB01',()=>negativeImport('missing'));
  await check('PB02',()=>negativeImport('broken'));
  for(const [id,url,ws] of [['PB03','http://blocked.invalid/probe',false],['PB04','ws://blocked.invalid/probe',true]])await check(id,async()=>{const c=await context(url);try{const p=await c.newPage();await p.goto(origin+'/__audit/app.js');const n=expected.length;await p.evaluate(async({url,ws})=>{if(!ws){await fetch(url).catch(()=>{});return;}await new Promise((ok,no)=>{const s=new WebSocket(url);s.onclose=ok;s.onerror=()=>{};setTimeout(()=>no(Error('ws timeout')),5000);});},{url,ws});assert.equal(expected.length,n+1);}finally{await c.close();}});
- // Indisponibilidade real dos emuladores exige execução separada; não simular aprovação.
+ // Testa indisponibilidade real em processos separados.
  for(const id of ['PB05','PB06'])results.push({id,status:'NOT_EXECUTABLE',reason:'executado separadamente'});await check('PB07',async()=>{
  const c=await context(null,'wrong-namespace');try{
  const traffic=[];c.on('request',r=>{const u=new URL(r.url());if(['9000','9099'].includes(u.port))traffic.push(u.port);});
@@ -134,7 +134,7 @@ try{
   for(const id of ['PB05','PB06']){const r=JSON.parse(await readFile(out+'/'+id+'.json','utf8'));required.push(...r.results);}
   if(required.some(x=>x.status!=='PASS'))results.push({id:'F2-F6',status:'NOT_EXECUTABLE',reason:'preflight obrigatório incompleto'});
   else await runScenarios({record:r=>results.push(r),adminInvalidState:async(code,match)=>{
-   // Administração exclusivamente no emulador local e em sala recém-criada pelo cenário C4.3.
+   // Administração restrita à sala local criada por C4.3.
    assert.equal(process.env.BROWSER_AUDIT_ISOLATED,'1');assert.match(code,/^[A-Z0-9]{6}$/);assert(adminEligible.delete(code),'sala não reservada para cenário administrativo');
    await env.withSecurityRulesDisabled(async ctx=>{const r=ctx.database().ref('rooms/'+code+'/match');await r.set(match);});
   },pair:async(options={})=>{

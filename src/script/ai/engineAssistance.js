@@ -2,7 +2,7 @@
 
 // Chess Gaming JS v1.1.1
 
-// Avalia posições em um Worker independente, sem interromper os lances do próprio Stockfish
+// Avalia posições em Worker independente.
 export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
   const panel = document.getElementById('engine-analysis-panel');
   const evaluation = document.getElementById('engine-evaluation');

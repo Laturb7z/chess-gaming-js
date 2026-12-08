@@ -3,7 +3,7 @@
 // Chess Gaming JS v1.1.1
 
 // Fingerprint próprio do módulo.
-export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
+export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
 
 // Chave exata, sem hash: tabuleiro, turno, direitos de roque e en passant legal.
 export function compactPositionKey(state) {
@@ -85,7 +85,7 @@ export function createDrawRules({
     return '-';
   }
 
-  // IDENTIFICAÇÃO DA POSIÇÃO: Gera uma chave(key) para identificar e comparar posições do jogo
+  // Gera a chave de identificação da posição.
   function getPositionKey() {
     const pieces = [
       ...getBoard().querySelectorAll(
@@ -127,7 +127,7 @@ export function createDrawRules({
     });
   }
 
-  // CONTAGEM DE REPETIÇÕES: Conta quantas vezes a posição atual ocorreu durante a partida
+  // Conta repetições da posição atual.
   function countPositionRepetitions() {
     const currentPosition = getPositionKey();
 

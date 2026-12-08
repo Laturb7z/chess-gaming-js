@@ -27,6 +27,9 @@
           },
           "incrementTime": {
             ".validate": "newData.isNumber() && newData.val() >= 0 && (!data.exists() || newData.val() == data.val())"
+          },
+          "$other": {
+            ".validate": "false"
           }
         },
         "status": {
@@ -67,6 +70,9 @@
         },
         "match": {
           ".validate": "newData.hasChildren(['round','ply','turn','state','timeline','updatedAt']) && newData.child('round').val() == newData.parent().child('round').val() && newData.child('state/currentPlayer').val() == newData.child('turn').val() && (newData.child('ply').val() == data.child('ply').val() || !data.exists() || (data.child('turn').val() == 'white' ? data.child('budgetWhite').val() - (now - data.child('turnStartedAt').val()) > 0 : data.child('budgetBlack').val() - (now - data.child('turnStartedAt').val()) > 0)) && (!data.child('turnStartedAt').exists() || newData.hasChild('turnStartedAt')) && (!data.child('budgetWhite').exists() || newData.hasChild('budgetWhite')) && (!data.child('budgetBlack').exists() || newData.hasChild('budgetBlack')) && (data.exists() || (newData.child('ply').val() == 0 && newData.hasChildren(['turnStartedAt','budgetWhite','budgetBlack']))) && (newData.child('ply').val() == data.child('ply').val() || !data.exists() || data.child('turnStartedAt').val() > 0)",
+          "round": {
+            ".validate": "true"
+          },
           "ply": {
             ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 == 0"
           },
@@ -94,6 +100,9 @@
           },
           "budgetBlack": {
             ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= newData.parent().parent().child('timeControl/initialTime').val() + ((newData.parent().child('ply').val() - (newData.parent().child('ply').val() % 2)) / 2) * newData.parent().parent().child('timeControl/incrementTime').val() && (!data.exists() ? newData.val() == newData.parent().parent().child('timeControl/initialTime').val() : newData.parent().child('ply').val() == data.parent().child('ply').val() ? newData.val() == data.val() : data.parent().child('turn').val() == 'black' ? (newData.val() >= (data.val() - (now - data.parent().child('turnStartedAt').val()) + newData.parent().parent().child('timeControl/incrementTime').val()) - 3000 && newData.val() <= (data.val() - (now - data.parent().child('turnStartedAt').val()) + newData.parent().parent().child('timeControl/incrementTime').val())) : newData.val() == data.val())"
+          },
+          "$other": {
+            ".validate": "false"
           }
         },
         "terminal": {

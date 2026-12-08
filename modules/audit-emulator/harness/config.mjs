@@ -1,8 +1,8 @@
-// Configuração exclusiva da auditoria: endpoints locais fixos, sem fallback para produção; apenas a porta local do Database pode ser configurada e validada.
+// Configuração local exclusiva, sem fallback de produção.
 
 export const AUDIT_PROJECT_ID = 'demo-chess-audit';
 
-// Namespace do Realtime Database Emulator — precisa bater com o projectId por convenção do próprio Emulator (ambos usam demo-chess-audit), mas são conceitos diferentes (projeto Firebase vs. namespace do RTDB) e por isso validados separadamente em validateLocalOnly().
+// Valida projectId e namespace separadamente.
 export const AUDIT_DB_NAMESPACE = 'demo-chess-audit';
 
 export const AUDIT_DB_HOST = '127.0.0.1';
@@ -11,7 +11,7 @@ export const AUDIT_DB_PORT = 9000;
 export const AUDIT_AUTH_HOST = '127.0.0.1';
 export const AUDIT_AUTH_PORT = 9099;
 
-// Config local fictícia — nunca derivada de firebaseConfig.js. apiKey/appId não precisam ser reais para o Authentication Emulator: ele não valida esses campos contra o Firebase real.
+// Credenciais fictícias exclusivas do Auth Emulator.
 export const LOCAL_FIREBASE_CONFIG = Object.freeze({
   apiKey: 'audit-local-fake-key',
   authDomain: `${AUDIT_PROJECT_ID}.firebaseapp.com`,
@@ -30,7 +30,7 @@ export class AuditSafetyError extends Error {
   }
 }
 
-// Falha fechada: lança sempre que algo não bater exatamente com o esperado, nunca tenta "corrigir" ou prosseguir com um valor aproximado.
+// Recusa configurações diferentes das esperadas.
 export function assertAuditModeActive() {
   if (process.env.AUDIT_EMULATOR !== '1') {
     throw new AuditSafetyError('P01', 'AUDIT_EMULATOR não está definido como "1". Abortando antes de qualquer importação de produção.');
@@ -56,7 +56,7 @@ export function assertLocalPort(port, label) {
   }
 }
 
-// Valida que a configuração final que SERÁ usada pelo SDK (não a que foi passada por produção) é exclusivamente local. Chamado pela shim antes de inicializar qualquer serviço.
+// Valida a configuração efetiva antes de iniciar o SDK.
 export function validateLocalOnly() {
   assertLocalHost(AUDIT_DB_HOST, 'Database Emulator host');
   assertLocalPort(AUDIT_DB_PORT, 'Database Emulator port');

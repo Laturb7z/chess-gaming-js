@@ -29,7 +29,7 @@ function getReplayMoveUCI(before, after, move) {
   const sameSquare = (a, b) =>
     a.row === b.row && a.col === b.col;
   
-  // No Chess960, o UCI representa o roque apontando o rei para a casa inicial da torre correspondente
+  // No Chess960, UCI do roque aponta para a torre.
   if (/^O-O(-O)?[+#]?$/.test(san)) {
     const isLong = san.startsWith('O-O-O');
     const king = previous.find(piece =>
@@ -99,7 +99,7 @@ function getReplayMoveUCI(before, after, move) {
 }
 
 
-// Lista capturas geométricas da peça movida, o Stockfish valida via searchmoves. Exclui en passant
+// Lista capturas geométricas, sem en passant; Stockfish valida.
 function getSacrificeCaptureCandidates(before, after, color) {
   if (!Array.isArray(before?.pieces) || !Array.isArray(after?.pieces)) return [];
   const previous = before.pieces.filter(piece => piece.color === color);

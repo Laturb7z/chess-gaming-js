@@ -1,7 +1,7 @@
-// Supervisor compartilhado entre clientes reais e controles de preflight, sem implementação paralela para testes.
+// Supervisor compartilhado por clientes e preflight.
 import { spawn } from 'node:child_process';
 
-// Supervisiona processos, mensagens ready, falhas e encerramento com limites de tempo e limpeza.
+// Supervisiona processos, prazos, falhas e encerramento.
 export function startSupervisor(specs, { readyTimeoutMs = 10000, shutdownTimeoutMs = 5000 } = {}) {
   const children = new Map();
   const exitHandlers = [];

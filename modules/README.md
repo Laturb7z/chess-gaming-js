@@ -220,5 +220,6 @@ Atualize o valor esperado em `modules/audit-emulator/browser/safety.mjs` e execu
 
 ## Limitações
 
-Os testes não são exaustivos. Alguns cenários utilizam falhas controladas, retenção de snapshots ou duplicação de entregas; o controle integrado de roque Chess960 usa a posição 518. O harness Node registrou um cenário inconclusivo de comunicação e a auditoria das regras, oito fronteiras temporais inconclusivas. A validação independente no cliente rejeita estados incompatíveis, mas não substitui um motor de xadrez autoritativo no servidor: as regras estruturais não impedem toda persistência de estados semanticamente inválidos nem toda indisponibilidade da sala.
+Os testes abrangem cenários definidos de funcionamento, sincronização e segurança, incluindo condições excepcionais controladas. Não garantem cobertura de todas as posições, variantes ou condições de rede.
 
+A validação independente no cliente complementa as regras do Firebase, mas não substitui um motor de xadrez autoritativo no servidor.

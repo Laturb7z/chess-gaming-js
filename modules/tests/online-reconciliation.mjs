@@ -1,4 +1,4 @@
-// Testes puros de decideReconciliation(), sem Firebase ou I/O: exercitam decisões sobre dados recebidos, não a aquisição real de snapshots.
+// Testa decisões puras de reconciliação, sem Firebase ou I/O.
 import assert from 'node:assert/strict';
 import { decideReconciliation } from '../../src/script/systems/onlineReconciliation.js';
 
@@ -9,7 +9,7 @@ function check(label, actual, expectedOutcome, expectedReason) {
   passed++;
 }
 
-// Comparador estrutural mínimo para os testes (equivalente de fato a samePublishedState, mas isolado aqui para não depender de import cruzado — a função real já tem sua própria suíte em modules/tests/publication-gate.mjs).
+// Comparador isolado equivalente a samePublishedState.
 function sameState(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 const isOwnPlayer = (player, uid) => Boolean(player && player.uid === uid);
 
@@ -27,7 +27,7 @@ const baseArgs = (overrides = {}) => ({
   isOwnPlayer,
   samePublishedState: sameState,
   timelineEntryMatchesProposal: false,
-  // Valores padrão simulam timeline encontrada e conectividade estável; cada caso modifica somente as condições testadas.
+  // Fixtures partem de timeline válida e conexão estável.
   timelineEntryFound: true,
   timelineComparisonAvailable: true,
   connectivitySufficient: true,
@@ -91,7 +91,7 @@ check('ply igual mas timeline NÃO bate: nenhum dos dois ramos de confirmação,
   cause: null
 })), 'blocked', 'inconclusivo');
 
-// 6) Avanço posterior (o adversário já respondeu) — confirmado-avançado vs. invalidação
+// 6) Avanço posterior: confirmação ou invalidação.
 check('confirmado com avanço: ply remoto maior, timeline bate com a proposta no ply esperado', decideReconciliation(baseArgs({
   fresh: { round: 0, players: { white: { uid: 'W' } }, match: { ...BASE_INITIAL_MATCH, ply: 7 } },
   nextPly: 5,
@@ -105,7 +105,7 @@ check('histórico incompatível: ply remoto maior, entrada da timeline EXISTE e 
   timelineEntryFound: true
 })), 'invalidate', 'historico-incompativel');
 
-// entrada da timeline AUSENTE/indecodificável nunca é tratada como prova de fraude: ausência de evidência não é evidência de adulteração. Fica bloqueada em vez de invalidada.
+// Timeline ausente ou ilegível mantém o bloqueio, sem invalidação.
 check('histórico indisponível: ply remoto maior, mas NENHUMA entrada foi encontrada para o ply esperado — bloqueia, não invalida', decideReconciliation(baseArgs({
   fresh: { round: 0, players: { white: { uid: 'W' } }, match: { ...BASE_INITIAL_MATCH, ply: 7 } },
   nextPly: 5,
@@ -113,7 +113,7 @@ check('histórico indisponível: ply remoto maior, mas NENHUMA entrada foi encon
   timelineEntryFound: false
 })), 'blocked', 'historico-indisponivel');
 
-// 7) Recuperação não destrutiva — SÓ quando cause === 'permission-denied' e estado intacto
+// 7) Recuperação exige permission-denied e estado intacto.
 const intactMatch = { ...BASE_INITIAL_MATCH }; // ply 4 == initial.match.ply, turn white, não terminado, orçamento finito
 check('recuperado: rejeição definitiva (permission-denied), estado remoto intacto, orçamento disponível', decideReconciliation(baseArgs({
   fresh: { round: 0, players: { white: { uid: 'W' } }, match: intactMatch, timeControl: BASE_TIME_CONTROL },
@@ -171,7 +171,7 @@ check('lado black: usa budgetBlack para decidir intactidão/orçamento', decideR
   serverNowEstimate: BASE_INITIAL_MATCH.turnStartedAt + 1000
 })), 'recovered', 'rejeicao-definitiva-estado-intacto');
 
-// conectividade insuficiente impede desfechos liberatórios mesmo com timeline ou estado aparentemente compatíveis.
+// Conexão insuficiente impede desbloqueio.
 check('confirmado NEGADO por conectividade insuficiente (mesmo com ply igual e timeline batendo)', decideReconciliation(baseArgs({
   fresh: { round: 0, players: { white: { uid: 'W' } }, match: { ...BASE_INITIAL_MATCH, ply: 5 } },
   nextPly: 5,
@@ -200,7 +200,7 @@ check('timeout NEGADO por conectividade insuficiente (mesmo com orçamento compr
   connectivitySufficient: false
 })), 'blocked', 'conectividade-insuficiente');
 
-// recovered e timeout só podem resultar de permission-denied; uncertain nunca libera por evidência negativa.
+// Somente rejeição definitiva permite recovered ou timeout.
 for (const cause of [null, undefined, 'initial-mismatch', 'sala-jogador-round-outcome', 'estado-inicial', 'sequencia-ply-turno', 'primeiro-lance-invalido', 'relogio-nao-iniciado', 'currentPlayer-paridade-ply', 'compactacao-falhou', 'causa-desconhecida']) {
   const verdict = decideReconciliation(baseArgs({
     fresh: { round: 0, players: { white: { uid: 'W' } }, match: intactMatch, timeControl: BASE_TIME_CONTROL },
@@ -213,7 +213,7 @@ for (const cause of [null, undefined, 'initial-mismatch', 'sala-jogador-round-ou
   check(`causa não-permission-denied (${cause}) com estado intacto: bloqueado, nunca recuperado`, verdict, 'blocked', expectedReason);
 }
 
-// Caso explícito do cenário "uncertain": nenhuma causa é passada (uncertain nunca carrega detail.cause — ver publishOnlineTurn/reconcileUnconfirmedOwnMove), ainda que o estado remoto esteja tecnicamente intacto e o ply bata — nunca deve ser tratado como recuperável.
+// Uncertain nunca libera por ausência de confirmação.
 {
   const verdict = decideReconciliation(baseArgs({
     fresh: { round: 0, players: { white: { uid: 'W' } }, match: intactMatch, timeControl: BASE_TIME_CONTROL },

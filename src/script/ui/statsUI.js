@@ -17,7 +17,7 @@ import {
   buildImportedGame
 } from '../systems/gameImport.js';
 
-// Controla a interface e as opções do menu de estatísticas, ver partida arquivada, limpar dados/partida
+// Controla estatísticas, arquivos e limpeza de dados.
 export function setupStatsUI({ clearSavedGame }) {
   const form = document.getElementById('game-menu-form');
   const openBtn = document.getElementById('open-stats-btn');

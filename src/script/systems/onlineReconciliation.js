@@ -2,7 +2,7 @@
 
 // Chess Gaming JS v1.1.1
 
-// Decisão pura: ausência de timeline não prova divergência, conectividade insuficiente bloqueia e uncertain não autoriza recuperação por evidência negativa.
+// Conexão instável ou evidência insuficiente impedem recuperação.
 export function decideReconciliation({
   cause,
   fresh,
@@ -27,12 +27,12 @@ export function decideReconciliation({
   }
 
   if (fresh.status && fresh.status !== 'ready' && !fresh.outcome) {
-    // Sala não está mais em jogo e ainda não carrega nenhum outcome reconhecível: situação que a aplicação não sabe interpretar com segurança a partir daqui — nunca presumir recuperação.
+    // Sala sem estado ativo ou resultado conhecido não permite recuperação.
     return { outcome: 'blocked', reason: 'sala-fora-de-jogo-sem-outcome' };
   }
 
   if (!isOwnPlayer(fresh.players?.[side], uid)) {
-    // A sessão/identidade registrada para este lado já não é a nossa: pode ser uma substituição legítima (reconexão com novo sessionId tratada em outro fluxo) ou algo estrutural — de qualquer forma, não é terreno seguro para recuperação automática.
+    // Identidade divergente impede recuperação automática.
     return { outcome: 'invalidate', reason: 'identidade-divergente' };
   }
 
@@ -55,13 +55,13 @@ export function decideReconciliation({
         ? { outcome: 'confirmed-advanced', reason: 'avanco-posterior' }
         : { outcome: 'blocked', reason: 'conectividade-insuficiente' };
     }
-    // Só declara inconsistência estrutural quando a entrada da timeline para este ply existe de fato e diverge comprovadamente da proposta. Entrada ausente/indecodificável nunca é tratada como prova de fraude — fica bloqueada, sem presumir nada nos dois sentidos.
+    // Só divergência comprovada na timeline justifica invalidação.
     return timelineEntryFound && timelineComparisonAvailable && connectivitySufficient
       ? { outcome: 'invalidate', reason: 'historico-incompativel' }
       : { outcome: 'blocked', reason: 'historico-indisponivel' };
   }
 
-  // Sem confirmação do lance, apenas rejeição definitiva permite avaliar recuperação; guard estrutural ou uncertain não bastam.
+  // Somente rejeição definitiva permite avaliar recuperação.
   if (!uncertain && cause === 'permission-denied' && freshMatch.ply === (initial?.match?.ply ?? null)) {
     const budgetField = side === 'white' ? 'budgetWhite' : 'budgetBlack';
     const budget = freshMatch[budgetField];

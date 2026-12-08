@@ -37,7 +37,7 @@ export function createGameEnd({
   const checkmateTitle =
     document.getElementById('checkmate-title');
   
-  // Cada tipo de tela de encerramento passa pelo mesmo ponto de atualização da interface
+  // Centraliza a atualização visual do encerramento.
   function displayFinishedPanel() {
     document.dispatchEvent(new CustomEvent('chess:show-finished-result'));
     checkmateOverlay.hidden = false;

@@ -11,7 +11,7 @@ const play=(pos,uci)=>{const [f,to]=[sq(uci.slice(0,2)),sq(uci.slice(2,4))];cons
  if(!m)throw new Error('lance ilegal no teste '+uci);return advance(pos,m)};
 const playSeq=(pos,seq)=>seq.split(' ').reduce(play,pos);
 
-// 1) partidas aleatórias: todo sucessor legal é aceito, com resultados verdadeiros declarados
+// 1) Aceita sucessores legais com resultados verdadeiros.
 let accepted=0,rejectedWrong=0,games=0,mates=0;
 const rng=(()=>{let s=12345;return()=>(s=(s*1664525+1013904223)>>>0)/2**32})();
 for(const [variant,idx] of [['classic',518],['chess960',0],['chess960',100],['chess960',777],['chess960',959],['chess960',356],['chess960',18]]){

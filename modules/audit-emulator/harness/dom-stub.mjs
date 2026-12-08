@@ -1,4 +1,4 @@
-// DOM mínimo e independente por cliente, sem reimplementar lógica do jogo; o lobby real utiliza shims locais.
+// DOM mínimo por cliente, sem reproduzir a lógica do lobby.
 
 function makeElement(tag = 'div') {
   const listeners = new Map();
@@ -26,7 +26,7 @@ function makeElement(tag = 'div') {
 }
 
 function makeRadioGroup(name, options) {
-  // options: [{ value, checked, increment }] — `value` é o campo lido por .value (texto cru do input, ex.: initialTime em ms como string); `increment`, quando presente, vai em dataset.increment — exatamente os dois campos que readOnlineTimeControl() lê de verdade (onlineLobby.js, função exportada e usada sem alteração).
+  // Inputs usam value e dataset.increment em ms, como no lobby real.
   return options.map(opt => {
     const el = makeElement('input');
     el.name = name;
@@ -47,10 +47,10 @@ function makeMemoryStorage() {
   };
 }
 
-// Tempo e variante são definidos nos rádios do DOM stub, lidos pelas funções reais do lobby.
+// Tempo e variante usam os rádios lidos pelo lobby real.
 export function createStubEnvironment({
   playerName = 'auditoria',
-  // Casa exatamente com o que readOnlineTimeControl() lê de verdade: .value = initialTime (ms, como string), dataset.increment = incrementTime (ms, como string). Nunca um formato inventado.
+  // Preserva o formato de tempo lido pelo lobby real.
   initialTime = 600000,
   incrementTime = 0,
   variantValue = 'classic'

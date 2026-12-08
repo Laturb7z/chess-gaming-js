@@ -1,4 +1,4 @@
-// Conecta ao Database Emulator antes de devolver a instância; offset sintético (A3.1), gate de entrada de transação (B3) e gate de entrega de leitura real (B4) são controles isolados, com eventos próprios e sem fabricar respostas.
+// Conecta ao Emulator; offset e gates controlam chamadas reais.
 import {
   getDatabase as realGetDatabase, connectDatabaseEmulator,
   ref as realRef, onValue as realOnValue,
@@ -24,12 +24,12 @@ export function getDatabase(app) {
   return database;
 }
 
-// --- Log próprio da shim (distinto do log de instrumentação de produção) ---------------------
+// Log próprio da shim.
 const events = [];
 function note(event, data) { events.push({ t: Date.now(), event, data }); }
 export function shimEvents() { return events.slice(); }
 
-// --- 1. Injeção de serverTimeOffset (A3.1) -----------------------------------------------------
+// A3.1: injeção de serverTimeOffset.
 const OFFSET_PATH = '.info/serverTimeOffset';
 const offsetRefs = new WeakSet();
 let offsetInjectionMs = null;
@@ -63,7 +63,7 @@ export function onValue(reference, callback, ...rest) {
   return ()=>{offsetListeners.delete(entry); unsubscribe();};
 }
 
-// --- 2. Portão de entrada em runTransaction (B3) ------------------------------------------------
+// B3: gate de entrada em runTransaction.
 let transactionGate = null;
 
 export function armTransactionGate() {
@@ -93,7 +93,7 @@ export async function runTransaction(reference, updateFunction, options) {
   finally { note('transaction-sdk-end', {}); }
 }
 
-// --- 3. Portão de entrega em get() (B4) ----------------------------------------------------------
+// B4: gate de entrega em get().
 let readGate = null;
 
 export function armReadGate() {

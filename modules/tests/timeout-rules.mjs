@@ -1,4 +1,4 @@
-// (sincronização de timeout) Carrega database.rules.json e reexecuta as expressões .write/.validate como JS puro.
+// Avalia expressões das regras de timeout em JavaScript.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -195,7 +195,7 @@ T(A, '[T7] timeout depois do gameOver já confirmado (não deve reabrir resultad
 
 // Proteções temporais do servidor (S2-01 a S2-05).
 
-// S2-01: a tolerância temporal não pode acumular orçamento acima do teto teórico sem incremento.
+// S2-01: tolerância não permite acumular orçamento.
 T(A, '[T8] S2-01: inflar o orçamento usando a tolerância de forma repetida/acumulada excede o teto teórico',
   () => ready({ ply: 2, turnStartedAt: NOW, budgetWhite: 600000, budgetBlack: 580000, incrementTime: 0 }),
   n => {
@@ -203,11 +203,11 @@ T(A, '[T8] S2-01: inflar o orçamento usando a tolerância de forma repetida/acu
     n.match.state = mkState('black', Array(3).fill('m'));
     n.match.timeline.push({ ply: 3, state: n.match.state });
     n.match.updatedAt = 9; n.match.turnStartedAt = NOW;
-    // Orçamento proposto acima do teto teórico, mesmo dentro da tolerância de comparação.
+    // Orçamento acima do teto, mesmo dentro da tolerância.
     n.match.budgetWhite = 603000; n.match.budgetBlack = 580000;
   }, 'W');
 
-// S2-02: publicação de lance e timeout são mutuamente exclusivos quando o orçamento chega a zero.
+// S2-02: lance e timeout são exclusivos quando o orçamento zera.
 T(A, '[T9] S2-02: lance publicado 2s depois da expiração real',
   () => ready({ ply: 2, turnStartedAt: NOW - 600000, budgetWhite: 598000, budgetBlack: 580000 }), // remaining = -2000
   n => {
@@ -232,7 +232,7 @@ T(L, 'remaining == 0 é, nesse exato instante, reivindicável como timeout (mutu
   () => ready({ ply: 2, turnStartedAt: NOW - 600000, budgetWhite: 600000, budgetBlack: 580000 }),
   n => { n.outcome = { type: 'timeout', loser: 'white' }; }, 'B');
 
-// S2-03: um lance não pode remover os campos do relógio autoritativo já estabelecido.
+// S2-03: impede remoção dos campos do relógio autoritativo.
 T(A, '[T11] S2-03: lance que omite turnStartedAt/budgetWhite/budgetBlack numa partida com relógio autoritativo',
   () => ready({ ply: 2, turnStartedAt: NOW - 50000, budgetWhite: 550000, budgetBlack: 580000 }),
   n => {
@@ -243,7 +243,7 @@ T(A, '[T11] S2-03: lance que omite turnStartedAt/budgetWhite/budgetBlack numa pa
     delete n.match.turnStartedAt; delete n.match.budgetWhite; delete n.match.budgetBlack;
   }, 'W');
 
-// S2-04: desconexão/saída voluntária depois de uma expiração real precisa poder registrar outcome: timeout AO MESMO TEMPO em que o status muda para 'interrupted' (é assim que markInterrupted e a saída voluntária escrevem, numa única transação).
+// S2-04: timeout e interrupção devem ser registrados atomicamente.
 T(L, 'S2-04: desconexão após expiração real registra timeout mesmo mudando status para interrupted',
   () => ready({ ply: 4, turnStartedAt: NOW - 610000, budgetWhite: 5000, budgetBlack: 300000 }),
   n => {
@@ -262,7 +262,7 @@ T(A, '[T12] S2-04: desconexão forja timeout+interrupted sem expiração real',
     n.rejoinable = false; n.terminal = true;
   }, 'B');
 
-// S2-05: a prioridade do timeout sobre abandono/aborto precisa ser imposta pelo SERVIDOR, não apenas pela escolha do cliente — um cliente adulterado não pode "fugir" do timeout escrevendo abandono/ aborto diretamente enquanto o lado da vez já está com o tempo esgotado.
+// S2-05: o servidor impõe prioridade do timeout sobre abandono e aborto.
 T(A, '[T13] S2-05: abandono forjado contra o adversário para evitar um timeout já expirado (mobilizador=white)',
   () => ready({ ply: 4, turnStartedAt: NOW - 610000, budgetWhite: 5000, budgetBlack: 300000 }),
   n => {

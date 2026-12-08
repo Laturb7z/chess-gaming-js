@@ -8,7 +8,7 @@ import { firebaseConfig } from './firebaseConfig.js';
 import { decideReconciliation } from './onlineReconciliation.js';
 
 // Identifica módulos de builds diferentes; não autentica clientes.
-export const BUILD_FINGERPRINT = '6e16edcb97d551177d0882f2209d61f864b49a4d17f33e46b620dea77260c4ec';
+export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
@@ -20,7 +20,7 @@ const PUBLICATION_TIME_MARGIN = 1500;
 const PUBLICATION_RETRY_MARGINS = [2250, 2750];
 export const serverNow = () => Date.now() + serverTimeOffset;
 
-// A geração muda a cada transição de conexão; estabilidade não prova, sozinha, leitura atual do servidor.
+// Geração estável é necessária, mas não prova leitura atual.
 let lastKnownConnected = null;
 let connectionGeneration = 0;
 function noteConnectionState(connected) {
@@ -31,11 +31,11 @@ function noteConnectionState(connected) {
 const isConnectedNow = () => lastKnownConnected;
 const getConnectionGeneration = () => connectionGeneration;
 
-// Diagnósticos de publicação usados na auditoria e na investigação de rejeições recuperáveis.
+// Diagnósticos de publicação.
 const PUBLICATION_INSTRUMENTATION = true;
 let publicationInstrumentationSeq = 0;
 
-// Fingerprint curto e estável do conjunto de peças de um estado — não é (e não substitui) a chave de repetição de posição usada pela lógica de xadrez; serve só para comparar, no log, se a posição local e a posição que o servidor tinha no momento da tentativa batem ou não.
+// Identifica peças nos logs; não é chave de repetição.
 function instrumentPositionFingerprint(state) {
   if (!state || !Array.isArray(state.pieces)) return null;
   const summary = state.pieces
@@ -49,7 +49,7 @@ function instrumentPositionFingerprint(state) {
   return `${state.pieces.length}:${hash}`;
 }
 
-// Em execução local, os eventos completos permitem auditoria; fora dela, mantém apenas avisos relevantes.
+// Logs completos em ambiente local; avisos relevantes em produção.
 const verbosePublicationLogs = typeof location === 'undefined' || ['127.0.0.1', 'localhost'].includes(location.hostname);
 
 export function instrumentLog(event, data) {
@@ -258,7 +258,7 @@ function makePlayer(uid, name) {
   };
 }
 
-// Gerencia o lobby, as salas e os eventos das partidas PvP online Uma rodada confirmada não pode regredir dentro da mesma assinatura de sala.
+// Uma rodada confirmada não pode regredir.
 export function isObsoleteRoomRound(observedRound, incomingRound) {
   return Number.isInteger(observedRound) && (incomingRound ?? 0) < observedRound;
 }
@@ -485,7 +485,7 @@ export function setupOnlineLobby(callbacks = {}) {
           };
         }
         
-        // Prioridade: se o lado da vez já esgotou seu tempo antes desta desconexão, o resultado é timeout (a confirmar pelo servidor), nunca abandono/aborto.
+        // Solicita timeout antes de abandono ou aborto se houver expiração.
         const outcome = computeExpiredTimeoutOutcome(data) || departureResult(data, disconnectedSide);
         
         return {
@@ -661,7 +661,7 @@ export function setupOnlineLobby(callbacks = {}) {
         return { ...current, outcome: { type: 'resign', loser: ownSide }, drawOffer: null };
       }
       if (type === 'timeout') {
-        // Qualquer um dos dois lados pode reivindicar o timeout (inclusive o próprio jogador cujo relógio zerou, ou o adversário que percebeu a expiração). O cálculo aqui é só uma estimativa local; a regra do Firebase é quem decide se a expiração realmente ocorreu, usando o `now` do servidor com tolerância, e rejeita a escrita caso contrário.
+        // Ambos os lados podem solicitar timeout; o servidor valida a expiração.
         const outcome = computeExpiredTimeoutOutcome(current);
         if (!outcome) return;
         return { ...current, outcome, drawOffer: null, rematchOffer: null };
@@ -691,7 +691,7 @@ export function setupOnlineLobby(callbacks = {}) {
     return result.committed;
   }
   
-  // detail registra cause, initial, nextPly e proposedState sem mudar a classificação retornada pela publicação.
+  // Registra detalhes sem alterar a classificação.
   async function publishState(state, publishingRound, isCurrent, origin = 'desconhecida', detail = null) {
     if (!room || !ownSide || !activeServices || !Number.isInteger(publishingRound) || !isCurrent()) return 'obsolete';
     const svc = activeServices;
@@ -740,7 +740,7 @@ export function setupOnlineLobby(callbacks = {}) {
     let firstAttempt = true;
     let permissionRejected = false;
     let initialMismatch = false;
-    // Registra o guard estrutural da última tentativa, separado da rejeição definitiva do servidor e da âncora inicial.
+    // Distingue guard estrutural, rejeição e âncora inicial.
     let lastGuardReason = null;
     let publicationMargin = PUBLICATION_TIME_MARGIN;
     let lastTiming = null;
@@ -824,7 +824,7 @@ export function setupOnlineLobby(callbacks = {}) {
           return;
         }
 
-        // Âncora do servidor e orçamentos confirmados substituem prazos futuros; recalcula somente o orçamento do jogador que moveu.
+        // Recalcula apenas o orçamento de quem moveu.
         let payloadMetrics = null;
         if (PUBLICATION_INSTRUMENTATION) {
           try {
@@ -906,7 +906,7 @@ export function setupOnlineLobby(callbacks = {}) {
     };
 
     let result = await publishAttempt();
-    // Uma recuperação adicional, limitada, sem alterar o orçamento permitido pelas regras.
+    // Retentativa limitada, respeitando o orçamento permitido.
     for (let retry = 0; retry < 2 && result === 'rejected' && (permissionRejected || initialMismatch) && currentOperation() && initial.match; retry++) {
       try {
         const fresh = (await svc.db.get(path)).val();
@@ -937,7 +937,7 @@ export function setupOnlineLobby(callbacks = {}) {
       }
     }
 
-    // Somente permission-denied permite recuperação não destrutiva; guards estruturais e falhas incertas mantêm classificação própria.
+    // Só permission_denied permite recuperação não destrutiva.
     const cause = result !== 'rejected' ? null :
       permissionRejected ? 'permission-denied' :
       initialMismatch ? 'initial-mismatch' :
@@ -955,7 +955,7 @@ export function setupOnlineLobby(callbacks = {}) {
     } finally { activePublicationCount--; }
   }
   
-  // Busca pelo ply explícito, não pelo índice. Entrada ausente não comprova divergência.
+  // Busca por ply; entrada ausente não comprova divergência.
   function extractTimelineStateAtPly(freshMatch, ply) {
     if (!freshMatch || !Number.isInteger(ply) || ply < 0) return { found: false, state: null };
     try {
@@ -967,7 +967,7 @@ export function setupOnlineLobby(callbacks = {}) {
     }
   }
 
-  // Faz uma leitura sem escrita. Conexão confirmada antes/depois e geração estável são necessárias, não suficientes.
+  // Leitura sem escrita; conexão estável é necessária, não suficiente.
   async function reconcilePublication(detail) {
     const { cause, initial, nextPly, proposedState, uncertain } = detail || {};
     if (!room || !ownSide || !activeServices || !initial) {
@@ -995,7 +995,7 @@ export function setupOnlineLobby(callbacks = {}) {
       freshRound: fresh?.round ?? null, freshPly: fresh?.match?.ply ?? null, freshOutcome: fresh?.outcome?.type ?? null
     });
 
-    // R17-03 (revisão corretiva) — exige entrada efetivamente encontrada E proposta efetivamente presente antes de comparar; nunca interpreta "os dois lados ausentes" como confirmação válida.
+    // Compara apenas entradas e propostas válidas da timeline.
     const timelineLookup = Boolean(fresh?.match)
       ? extractTimelineStateAtPly(fresh.match, nextPly)
       : { found: false, state: null };
@@ -1004,7 +1004,7 @@ export function setupOnlineLobby(callbacks = {}) {
     const timelineComparisonAvailable = Boolean(timelineEntryFound && usableState(timelineLookup.state) && usableState(proposedState));
     const timelineEntryMatchesProposal = timelineComparisonAvailable && samePublishedState(timelineLookup.state, proposedState);
 
-    // R17-02 (revisão corretiva) — necessário, nunca suficiente: ver comentário acima da função.
+    // Exige conexão estável durante toda a leitura.
     const connectivitySufficient = connectedBefore === true && connectedAfter === true &&
       generationBefore === generationAfter;
 
@@ -1029,7 +1029,7 @@ export function setupOnlineLobby(callbacks = {}) {
     return { ...verdict, fresh, connected: connectedAfter, connectionGeneration: generationAfter };
   }
 
-  // Leitura pontual (sem nenhuma escrita) do estado atual da sala. Usada apenas para reconciliar, no próprio cliente, uma publicação cujo resultado ficou incerto (ex.: falha de comunicação).
+  // Consulta a sala sem escrita para reconciliar publicações.
   async function peekRoomMatch() {
     if (!room || !ownSide || !activeServices) return null;
     try {
@@ -1105,7 +1105,7 @@ export function setupOnlineLobby(callbacks = {}) {
           return;
         }
         
-        // Ignora a rodada antiga antes de qualquer efeito de presença, oferta, resultado ou UI.
+        // Ignora rodada antiga antes de aplicar qualquer efeito.
         if (isObsoleteRoomRound(observedRound, data.round)) return;
 
         const players = data.players || {};
@@ -1227,7 +1227,7 @@ export function setupOnlineLobby(callbacks = {}) {
             chess960Position: Number.isInteger(data.chess960Position) &&
               data.chess960Position >= 0 && data.chess960Position <= 959 ?
               data.chess960Position : 518,
-            // Rodada real da sala no momento em que ficamos prontos (ex.: reconexão no meio de uma rodada já avançada) — antes, o lado chamador presumia sempre 0 aqui.
+            // Usa a rodada real da sala, inclusive na reconexão.
             round: data.round || 0,
             hasMatch: Boolean(data.match?.state)
           });
@@ -1248,7 +1248,7 @@ export function setupOnlineLobby(callbacks = {}) {
           (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
           lastMatchPly = match.ply;
           lastClockAnchor = match.turnStartedAt;
-          // Instrumentação temporária: mesmas chaves (sala/round/ply) usadas no lado que publica, para permitir cruzar os logs dos dois clientes de uma mesma transição de turno.
+          // Correlaciona logs dos clientes por sala, rodada e ply.
           instrumentLog('receive-state', {
             roomCode, side: ownSide, round: match.round, ply: match.ply, turn: match.turn,
             turnStartedAt: match.turnStartedAt, budgetWhite: match.budgetWhite, budgetBlack: match.budgetBlack,
@@ -1393,7 +1393,7 @@ export function setupOnlineLobby(callbacks = {}) {
     }
   });
   
-  // Cria erros de entrada esperados para exibir mensagens sem registrar falhas no console
+  // Cria erros de entrada sem avisos desnecessários.
   function lobbyEntryError(code, text) {
     const error = new Error(text);
     error.lobbyCode = code;
@@ -1440,7 +1440,7 @@ export function setupOnlineLobby(callbacks = {}) {
         throw lobbyEntryError('not-found', 'Sala não encontrada. Confira o código informado.');
       }
       
-      // Resolve sob demanda um timeout já expirado que ninguém publicou ainda (ex.: os dois jogadores estavam desconectados no instante da expiração). Só é aceito pelo Firebase se a expiração for realmente confirmada pelo relógio do servidor.
+      // Solicita timeout pendente; o servidor confirma a expiração.
       const resolved = await resolveExpiredTimeout(svc, path, initial.val());
       const data = resolved || initial.val();
       
@@ -1679,7 +1679,7 @@ export function setupOnlineLobby(callbacks = {}) {
           };
         }
         
-        // Prioridade: se o tempo do lado da vez já se esgotou antes desta saída voluntária, o resultado é timeout — nunca abandono/aborto contra quem está saindo.
+        // Timeout tem prioridade sobre saída voluntária após expiração.
         const deferred = buildDeferredTimeout(data, uid);
         if (deferred?.terminal === true && deferred.status === 'interrupted') return deferred;
         const expiredTimeout = !data.outcome ? computeExpiredTimeoutOutcome(data) : null;
@@ -1746,7 +1746,7 @@ export function departureResult(data, side) {
   return ply > 0 ? { type: 'abandon', loser: side } : { type: 'abort', loser: side };
 }
 
-// Estima expiração pela âncora e orçamento confirmados da sala; a decisão autoritativa pertence ao servidor.
+// Estima expiração; o servidor decide.
 export function computeExpiredTimeoutOutcome(data) {
   const match = data?.match;
   if (!match || match.state?.gameOver) return null;
@@ -1757,7 +1757,7 @@ export function computeExpiredTimeoutOutcome(data) {
   return { type: 'timeout', loser };
 }
 
-// Encerra a sala somente quando ambas as presenças já foram baixadas pelo Firebase. Não altera identidade, presença, rodada ou posição confirmada.
+// Encerra somente após a baixa das duas presenças.
 export function buildDeferredTimeout(current, uid) {
   if (!current || current.status !== 'ready' || current.outcome) return;
   const sides = ['white', 'black'];
@@ -1784,7 +1784,7 @@ export function buildDeferredTimeout(current, uid) {
   };
 }
 
-// Resolve, por conta própria, um timeout que ninguém publicou (ex.: os dois jogadores ficaram desconectados no momento da expiração). Chamada ao entrar/reentrar numa sala. A escrita só é aceita pelo Firebase se o cálculo acima realmente corresponder a uma expiração confirmada pelo relógio do servidor — nunca é uma suposição aceita de graça.
+// Solicita timeout pendente ao entrar; o servidor valida a expiração.
 async function resolveExpiredTimeout(svc, path, initial) {
   let firstAttempt = true;
   try {
@@ -1830,7 +1830,7 @@ export function readOnlineTimeControl() {
   };
 }
 
-// Adiciona um estado ao replay online quando o número de lances ainda não foi registrado
+// Adiciona ao replay somente um ply ainda não registrado.
 export function appendOnlineReplaySnapshot(snapshots, state, ply) {
   if (!snapshots.some(snapshot => snapshot.moveHistory.length === ply)) {
     snapshots.push(structuredClone(state));
@@ -1869,7 +1869,7 @@ export function buildOnlineReplayStates(snapshots, finalState) {
   return [...byPly.entries()].sort((a, b) => a[0] - b[0]).map(([, state]) => state);
 }
 
-// Reconstrói capturas ausentes nos estados do replay sem modificar os dados originais
+// Reconstrói capturas sem alterar os estados originais.
 export function completeOnlineReplayCaptures(states, capturesOnly = false) {
   const result = capturesOnly ? states.map(state => ({pieces: state.pieces, moveHistory: state.moveHistory, capturedPieces: state.capturedPieces})) : structuredClone(states);
   const accumulated = { white: [], black: [] };

@@ -4,9 +4,9 @@ let instance;
 export function getDatabase(app){if(instance)return instance;const d=db(app);connectDatabaseEmulator(d,'127.0.0.1',9000);instance=d;return d;}
 export function auditDatabase(){return instance;}
 
-// Adaptador experimental: somente entrega do offset; demais snapshots permanecem reais.
+// Controla apenas o offset; os demais snapshots são reais.
 let duplicate=null;
-// Retenção experimental de um snapshot real, apenas no caminho/round/ply selecionados.
+// Retém snapshot real pelo caminho, rodada e ply.
 let snapshotGate=null;
 export function auditArmSnapshot(path,round,ply){if(snapshotGate)throw Error('snapshot gate active');snapshotGate={path,round,ply,events:[],held:null};}
 export function auditSnapshotStatus(){const g=snapshotGate;return g?{held:!!g.held,events:g.events.slice()}:null;}
@@ -30,7 +30,7 @@ export function onValue(ref,callback,...args){
   const g=duplicate;
   const replay=g&&g.attempts===0&&new URL(ref.toString()).pathname===g.path&&snapshot.val()?.outcome?.type==='resign';
   if(!replay){callback(snapshot);return;}
-  // A mesma instância real é entregue duas vezes. Contabiliza tentativas e retornos separadamente para distinguir uma exceção do listener de ausência de entrega.
+  // Duplica snapshot real e distingue tentativas de retornos.
   const first=snapshot;
   try{g.attempts++;callback(first);g.deliveries++;g.attempts++;g.sameSnapshot=first===snapshot;callback(snapshot);g.deliveries++;}
   catch(error){g.callbackError=error?.name==='AssertionError'?'AssertionError':'listener-error';throw error;}
@@ -54,7 +54,7 @@ export function auditOffsetStatus(){const entries=[...offsets].filter(e=>e.last)
 // Retém a rejeição real selecionada, sem substituir o erro do SDK.
 let rejectionGate=null;
 let uncertainRead=null;
-// Arma a retenção somente após erro real da transação (não no get inicial da publicação).
+// Arma a retenção somente após erro real da transação.
 export function auditArmUncertainRead(path){if(uncertainRead||gate)throw Error('gate ativo');uncertainRead={path};}
 export function auditUncertainReadStatus(){return uncertainRead?{triggered:!!uncertainRead.triggered}:null;}
 

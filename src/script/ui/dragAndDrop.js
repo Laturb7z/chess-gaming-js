@@ -187,7 +187,7 @@ export function createDragAndDrop({
       return;
     }
     
-    // Chess960: soltar rei na torre solicita roque; o jogo valida caminho, ataques e direitos
+    // Soltar rei na torre solicita roque Chess960; jogo valida.
     const castleSquare = resolveCastleDrop(piece, square);
     handleSquareClick({
       currentTarget: castleSquare || square,

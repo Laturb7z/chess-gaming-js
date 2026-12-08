@@ -35,7 +35,7 @@ export function createMoveHighlights({
       (color === 'black' && row !== 1);
   }
   
-  // DESTAQUES NAS CASAS Destaca visualmente uma casa do tabuleiro pelas suas coordenadas
+  // Destaca uma casa pelas coordenadas.
   function highlightSquare(coordinates) {
     const square = document.querySelector(
       `[data-chess-coordinates="${coordinates}"]`
@@ -56,7 +56,7 @@ export function createMoveHighlights({
     square.addEventListener('click', handleSquareClick);
   }
   
-  // DESTAQUES NAS CASAS DE CAPTURA Destaca visualmente uma casa disponível para captura
+  // Destaca uma casa disponível para captura.
   function highlightSquareCapture(coordinates) {
     const square = document.querySelector(
       `[data-chess-coordinates="${coordinates}"]`

@@ -22,7 +22,7 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 
 A v1.1.1 — Stability Update mantém a validação independente de lances e o relógio autoritativo, acrescentando recuperação não destrutiva de rejeições, reconciliação de publicações incertas, compactação de estados e proteção contra callbacks obsoletos. O relógio permanece parado até o primeiro contato das brancas; após o início, a desconexão não pausa o tempo autoritativo.
 
-A auditoria de navegador obteve 45/45 resultados consolidados na execução de referência e passou pela revisão independente. Quatro aprovações excepcionais dependem de experimento controlado; reconexão convencional permanece inconclusiva nesses subexperimentos. O candidato reorganizado ainda exige regressão integrada antes da publicação. Consulte o [changelog](CHANGELOG.md) e a [documentação dos testes e auditorias](modules/README.md) para o escopo e o residual R1.
+A auditoria de navegador obteve 45/45 resultados consolidados na execução de referência e passou pela revisão independente. Quatro aprovações excepcionais dependem de experimento controlado; reconexão convencional permanece inconclusiva nesses subexperimentos. Consulte o [changelog](CHANGELOG.md) e a [documentação dos testes e auditorias](modules/README.md) para o escopo e o residual R1.
 
 ## Testes
 

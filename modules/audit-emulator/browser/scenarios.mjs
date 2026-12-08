@@ -62,7 +62,7 @@ export async function runScenarios({pair,record,adminInvalidState}){
    const anchor=started.match.turnStartedAt;evidence.started=summarize(started);
    stage='gate-clock-listeners';await until(async()=>await received(a,0,anchor)&&await received(b,0,anchor),30000);
    stage='gate-clock-ui';await until(async()=>await a.locator('#white-clock.active').count()===1&&await b.locator('#white-clock.active').count()===1);
-   // Se o contato inicial foi ignorado durante a publicação inicial, só a seleção pode ser refeita. Nunca repetir o clique de destino nem republicar um lance.
+   // Repete apenas a seleção inicial, nunca o destino ou a publicação.
    stage='gate-first-selection';if(!await selected()){
     assert.equal((await observe()).match.ply,0);assert.deepEqual(await board(a),initialBoard);
     assert(!(await diagnostics(a)).some(e=>e.event==='publish-start'&&e.nextPly===1));
@@ -178,7 +178,7 @@ export async function runScenarios({pair,record,adminInvalidState}){
   stage='D2-block';const x=await blocked(q);
   evidence.confirmedSAN=x.initial.match.state.moveHistory.map(m=>m.san);evidence.localHistory=await history(q.b);
   stage='D2-live-export-download';const pgn=await download(q.b,'#export-pgn-btn');
-  // Registra apenas movetext e resultado, sem URLs, nomes ou identificadores dos cabeçalhos.
+  // Registra movetext e resultado, sem dados dos cabeçalhos.
   evidence.movetext=pgn.split(/\r?\n/).filter(line=>!line.trimStart().startsWith('[')).join(' ').trim().slice(0,2000);
   stage='D2-live-export-confirmed';assert.match(pgn,/\b1\.\s*e4\b/);
   stage='D2-live-export-unconfirmed';assert.doesNotMatch(pgn,/\b1\.\s*e4\s+e5\b/);

@@ -110,7 +110,7 @@ export function createPremove({
     
     const origins = getChess960CastleOrigins(piece.color);
     if (origins) {
-      // Chess960: premove de roque aceita torre ou destino do rei, mesmo com caminho ocupado
+      // Premove de roque Chess960 aceita torre ou destino do rei.
       if (from.col !== origins.kingCol) return null;
       const kingSideRook = { row: home, col: origins.rookKingCol };
       const queenSideRook = { row: home, col: origins.rookQueenCol };

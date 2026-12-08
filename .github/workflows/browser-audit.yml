@@ -5,7 +5,7 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  preflight:
+  audit_preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -41,6 +41,9 @@ jobs:
           java -version >> artifacts/versions.txt 2>&1
           npm ls --depth=0 >> artifacts/versions.txt
           cp package-lock.json artifacts/resolved-package-lock.json
+      - name: Verify schema closure (local interpreter)
+        working-directory: .
+        run: node modules/tests/schema-closure.mjs
       - name: Verify baseline
         working-directory: .
         run: node modules/scripts/build-fingerprint.mjs verify
@@ -61,6 +64,91 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-audit-phase1
+          name: browser-audit-test
           path: modules/audit-emulator/browser/artifacts/
+          if-no-files-found: warn
+
+  # Fase 1 (fechamento estrutural de schema) — execução diferencial real no
+  # Firebase Realtime Database Emulator: Grupos A/B/C/D de
+  # modules/audit-emulator/harness/coordinator.mjs, rodados uma vez contra as
+  # regras ORIGINAIS (fixtures/database.rules.baseline.json, hash
+  # 269b326c...) e uma vez contra as regras CORRIGIDAS (database.rules.json,
+  # hash 55f0a09f...). Reaproveita o mesmo padrão de isolamento de rede do
+  # job acima (unshare --net); não duplica dependências — usa o
+  # package.json já existente em modules/audit-emulator.
+  audit_integrated_differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: modules/audit-emulator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies (network allowed)
+        run: |
+          mkdir -p artifacts
+          if ! test -f package-lock.json; then
+            npm install --package-lock-only --ignore-scripts
+            cp package-lock.json artifacts/resolved-package-lock.json
+            printf '2\n' > artifacts/job-exit-code.txt
+            exit 2
+          fi
+          npm ci
+          npx --no-install firebase setup:emulators:database
+          node --version > artifacts/versions.txt
+          java -version >> artifacts/versions.txt 2>&1
+          npm ls --depth=0 >> artifacts/versions.txt
+      - name: Verify schema closure (local interpreter)
+        working-directory: .
+        run: node modules/tests/schema-closure.mjs
+      - name: Verify baseline (BUILD_FINGERPRINT, rules hash)
+        working-directory: .
+        run: node modules/scripts/build-fingerprint.mjs verify
+      - name: Verify baseline-rules fixture provenance
+        run: |
+          expected='269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68'
+          actual="$(sha256sum fixtures/database.rules.baseline.json | cut -d' ' -f1)"
+          test "$actual" = "$expected" || { echo "hash divergente da fixture de regras originais: $actual"; exit 1; }
+      - name: Differential run — ORIGINAL rules (isolated network, expect ACCEPTANCE in C1/C2/C4/C5)
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh baseline
+          '
+          code=$?
+          exit "$code"
+      - name: Differential run — CORRECTED rules / Fase 1 (isolated network, expect REJECTION in C1/C2/C4/C5)
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh corrected
+          '
+          code=$?
+          exit "$code"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-integrated-differential
+          path: modules/audit-emulator/artifacts/
           if-no-files-found: warn
