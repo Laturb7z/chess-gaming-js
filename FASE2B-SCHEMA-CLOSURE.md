@@ -77,3 +77,32 @@ Os quatro FAIL (`C3.2-uncertain`, `C3.3-late-confirmation`, `B3-browser`, `C4.1-
 RC-23: o ramo interrupted com abort/abandon em `onlineLobby.js` invoca onOutcome e retorna antes do instrumentLog('receive-outcome') localizado no fluxo normal. Portanto o evento exigido por lostAdvanceWindow não é emitido nesse ramo. A correção altera somente o harness: mantém as evidências de fechamento remoto limpo, estado terminal específico, match intacto, UI compatível e ausência de nova publicação/invalidação; acrescenta caminho alternativo de comprovação pelo estado anteriormente recebido na mesma sala/rodada e arquivo real das brancas (`1-0`, motivo abandono, histórico e estatísticas exatos, sem duplicação). A coleta de arquivo é limitada a cinco segundos, sem repetição de escrita, clique ou alteração de estado. Se a prova faltar, o timeout continua FAIL. A perda comprovada da janela é INCONCLUSIVE, não PASS, e apenas no experimento convencional. O fresh-handshake continua obrigado a comprovar reconciliação, avanço e convergência reais; FAIL não pode ser mascarado. Não se altera a regra de consolidação nem se afirma que a política de reconexão esteja livre de limitações.
 
 Validação local RC-23: `npm run test:quick` exit 0; browser unitário 28/28 (novo teste positivo e controles negativos para arquivo ausente/incompatível, histórico, rodada, sala, resultado contraditório, publicação indevida e invalidação); common.test.mjs 3/3; sintaxe MJS e fingerprint verificados; hashes das regras e fixtures inalterados. O novo teste usa arquivo sintético, não um arquivo recuperado da #33, pois aquele artifact não coletou essa informação. O novo caminho precisa ser exercitado no CI real. Nenhuma mudança no workflow, regras, produção, aplicação, lockfiles ou critérios de saída. Suíte estendida e Emulator não executados localmente nesta rodada. Base reconstruída a partir dos ZIPs da conversa, não comparação integral com a branch remota. Manter registro da #33 como falha e executar novo commit na branch de auditoria. Nenhuma operação remota realizada.
+
+## Consolidação da execução #34 e preparação do encerramento
+
+Primeira tentativa da #34 (captura: ambos os jobs verdes, 8m03s). Evidências recebidas do operador e novamente inspecionadas:
+
+- `audit-integrated-differential (5).zip`: SHA-256 `ed9122556c5959ba1cdca5f4db1dc6e846818e382f895b2733661cb08e4c969e`.
+- `browser-audit-test (5).zip`: SHA-256 `4b3fdf6e7bc295e0ac5f40fd36747d16acf11addf541c212d5d62a7335ef1331`.
+- Quatro códigos de saída integrados iguais a 0. Totais dos cenários A–F (sem os controles de preflight): original 18, Fase 1 30, Fase 2A 40, Fase 2B 42; 130/130. O Grupo F novamente aprovado, inclusive F11/F12.
+- Browser: `combined.json` com exit 0, 45 PASS, zero FAIL/INCONCLUSIVE consolidados, listas de ausentes, duplicados e inesperados vazias. `job-exit-code.txt` igual a 0. Os códigos dos subexperimentos são [0,0,2]; `report.json` tem exit 2, sem violações, hash e fingerprint esperados. Os quatro resultados excepcionais têm escopo `controlled-fresh-handshake`; o `full-close` permanece inconclusivo. Não interpretar o resultado consolidado como aprovação de todos os subexperimentos ou comprovação específica do caminho alternativo de arquivamento do RC-23.
+- Total consolidado 175/175, sem contar novamente preflight. São resultados de execuções comparativas, não 175 testes independentes únicos.
+- O operador informou que a reexecução também passou. Os artifacts dessa segunda tentativa não foram recebidos nesta rodada; não atribuir a eles os hashes ou resultados individuais da primeira tentativa.
+
+### Regressão local de encerramento (8 de dezembro de 2026)
+
+Base reconstruída com os ZIPs e patches da conversa até RC-23, incluindo os patches documentais anteriores; não comparada integralmente com o HEAD remoto. `npm run test:quick` exit 0; browser unitário 28/28; `node --test modules/audit-emulator/harness/scenarios/common.test.mjs` 3/3; `build-fingerprint.mjs verify` exit 0; ambas as cópias das regras e as três fixtures conferidas. A suíte estendida teve execução limitada a 15 segundos (exit 124): perft completou as 12 posições de referência e o teste da posição inicial, todos com valores esperados. A etapa validate registrou 96.945 sucessores legítimos aceitos em 420 partidas (64 mates), zero rejeições indevidas, antes do limite. Uma execução separada de validate limitada a 18 segundos também terminou com exit 124 após o mesmo resultado parcial. Não declarar a suíte estendida aprovada; executar integralmente no Termux e preservar o log e o exit code.
+
+### Riscos residuais e decisão de escopo
+
+O fechamento de schema e tipos está demonstrado para a cobertura exercitada. Não equivale à validação semântica autoritativa pelo servidor (R1). Permanecem fora da garantia atual: índices e densidade de coleções, cardinalidade e limites de payload, consistência referencial de snapshots/deltas, correspondência entre comprimentos e caudas, exclusividade dos formatos de peças e conteúdo interno de piecesPacked. Não impor novas restrições nesta etapa sem mapear formatos legítimos e definir critérios de compatibilidade. Uma futura arquitetura autoritativa deve validar e persistir transições no backend confiável, com orçamento de recursos e controle de concorrência; não prometer eliminação de R1 nesta versão.
+
+### Portões de encerramento e publicação
+
+1. Preservar backup local do commit verde da Fase 2B e os dois artifacts da reexecução, sem tag.
+2. Executar integralmente `npm run test:extended`, além das verificações rápidas, no checkout aprovado; registrar códigos de saída, logs e commit.
+3. Realizar regressão funcional legítima em ambiente de testes: clássico e Chess960, ambos os lados, relógios, premove, promoção, roque, en passant, empate, timeout, reconexão, revanche, replay, arquivo e exportação PGN. Registrar os resultados e quaisquer falhas observadas.
+4. Consolidar documentação e revisão independente de escopo, código, regras e evidências. Preparar plano de implantação e reversão com revisão das regras legadas e inventário administrativo autorizado; nenhum procedimento de limpeza de produção foi autorizado.
+5. Não publicar release, fazer merge ou deploy até completar os portões e obter autorização. Os avisos de depreciação do workflow permanecem tarefa de manutenção separada.
+
+Esta atualização é exclusivamente documental; não modifica regras, aplicação, workflows, critérios de saída nem dependências. Nenhuma operação remota ou produção executada.
