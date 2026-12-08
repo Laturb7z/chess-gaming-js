@@ -22,7 +22,11 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 
 A v1.1.1 — Stability Update mantém a validação independente de lances e o relógio autoritativo, acrescentando recuperação não destrutiva de rejeições, reconciliação de publicações incertas, compactação de estados e proteção contra callbacks obsoletos. O relógio permanece parado até o primeiro contato das brancas; após o início, a desconexão não pausa o tempo autoritativo.
 
-A auditoria de navegador obteve 45/45 resultados consolidados na execução de referência e passou pela revisão independente. Quatro aprovações excepcionais dependem de experimento controlado; reconexão convencional permanece inconclusiva nesses subexperimentos. Consulte o [changelog](CHANGELOG.md) e a [documentação dos testes e auditorias](modules/README.md) para o escopo e o residual R1.
+As regras candidatas do Firebase incluem fechamento estrutural e validação de tipos dos registros de partida, do estado e do histórico online. A auditoria diferencial no Firebase Emulator e a auditoria de navegador obtiveram 175/175 resultados consolidados na execução #34 (130 integrados e 45 de navegador), considerando os conjuntos comparativos de regras. A suíte local estendida também foi concluída, conforme o registro dos testes no Termux.
+
+Quatro aprovações excepcionais do navegador dependem de um experimento controlado; a recuperação em condições convencionais permanece inconclusiva nesses subexperimentos. A validação estrutural não substitui a validação autoritativa de lances no servidor (residual R1). Consulte o [changelog](CHANGELOG.md) e a [documentação dos testes e auditorias](modules/README.md).
+
+**Status do candidato:** revisão final e implantação das novas regras ainda pendentes. Os resultados do Emulator não demonstram que as regras candidatas já estejam ativas em produção.
 
 ## Testes
 

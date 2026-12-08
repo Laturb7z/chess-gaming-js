@@ -26,19 +26,19 @@ Requerem Node.js 22. Execute na raiz do projeto, sem instalar dependências adic
 Requer Node.js 22 e Java 21. Utilize exclusivamente o projeto local `demo-chess-audit`, nunca o Firebase de produção.
 
 ```bash
-npm --prefix modules/audit-emulator install
+npm --prefix modules/audit-emulator ci
 npm run test:emulator:preflight
 npm run test:emulator
 npm run test:emulator:integrated
 ```
 
-O preflight não substitui a execução integrada. O harness Node não possui lockfile próprio; a auditoria de navegador possui dependências fixadas em lockfile.
+O preflight não substitui a execução integrada. O harness Node e a auditoria de navegador possuem lockfiles próprios. Preserve ambos e utilize `npm ci` para instalações reproduzíveis.
 
 ## Auditoria de navegador
 
 Utiliza Chromium, Playwright, SDK Firebase e dois contextos independentes com emuladores locais. O workflow instala dependências por `npm ci`, verifica o fingerprint e executa a auditoria em um namespace de rede Linux isolado, restrito ao loopback.
 
-No GitHub Actions, acesse **Actions → browser/audit test → Run workflow**, selecione `browser/audit` e, após a execução, consulte `combined.json` no artefato `browser-audit-test`. O workflow deve estar presente na branch padrão para permitir o disparo manual.
+No GitHub Actions, o workflow de desenvolvimento `Browser audit — Phase 1` (`.github/workflows/browser-audit.yml`) utiliza a branch `audit/browser-rev17` durante a auditoria. Consulte `combined.json` no artifact `browser-audit-test` e os logs e códigos de saída no artifact `audit-integrated-differential`. O job diferencial utiliza quatro instâncias descartáveis do Emulator, isoladas entre si. Os conjuntos históricos de regras existem exclusivamente para comparação local; não são candidatos à implantação.
 
 A auditoria coleta eventos estruturados do console por cliente, sem depender de controles de diagnóstico na interface.
 
@@ -187,9 +187,19 @@ As letras agrupam os cenários por finalidade; os números distinguem casos, nã
 | Verificação | Resultado |
 | --- | --- |
 | Validação de sucessores legítimos | 96.945 aceitos, sem rejeições indevidas na execução de referência |
-| Auditoria de navegador | 45/45 PASS, código de saída 0 na execução de referência |
+| Auditoria de navegador | 45/45 PASS consolidado, código de saída 0 na #34 |
+| Integrada — original | 18/18, código de saída 0 na #34 |
+| Integrada — Fase 1 | 30/30, código de saída 0 na #34 |
+| Integrada — Fase 2A | 40/40, código de saída 0 na #34 |
+| Integrada — Fase 2B | 42/42, código de saída 0 na #34 |
+| Total consolidado | 175/175 (resultados comparativos, não testes independentes únicos) |
+| Suíte estendida | Mensagem final de sucesso registrada no Termux; código de saída original não preservado |
 
-O [relatório de referência](audit-emulator/browser/evidence/browser-audit-reference.zip) reúne as evidências da auditoria de navegador.
+O [relatório histórico de referência](audit-emulator/browser/evidence/browser-audit-reference.zip) é anterior à #34. Os artifacts da #34 e os relatórios das fases devem ser preservados separadamente no arquivo de auditoria. A reexecução verde foi informada pelo operador, sem inspeção de seus artifacts individuais. Os resultados correspondem ao candidato validado no Emulator, não à implantação em produção.
+
+### Validação estrutural
+
+As Fases 1, 2A e 2B ampliam o fechamento dos registros e a validação de seus tipos internos. As suítes locais de schema integram `npm run test:security`. Os controles integrados verificam também compatibilidade e recuperação de dados legados sintéticos. A cobertura não comprova toda a consistência referencial, cardinalidade ou conteúdo semântico dos estados e históricos; não autoriza limpeza administrativa em produção.
 
 ### Condições excepcionais
 

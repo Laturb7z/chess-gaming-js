@@ -6,7 +6,7 @@
 
 **Procedência**: extraído de `database.rules.json` dentro de
 `Chess-Gaming-JS-v1.1.1-FixReview-Clean.zip` (o pacote base usado para
-implementar a Fase 1 — ver `FASE1-SCHEMA-CLOSURE.md`, raiz do repositório).
+implementar a Fase 1 — ver os relatórios históricos no arquivo de auditoria).
 
 **SHA-256** (verificado antes de cada uso pelo próprio
 `harness/coordinator.mjs`, que recusa prosseguir se não conferir):
@@ -23,7 +23,7 @@ implementar a Fase 1 — ver `FASE1-SCHEMA-CLOSURE.md`, raiz do repositório).
   preexistente — que causa a rejeição estrutural.
 - **Nunca** deve substituir `database.rules.json` (raiz) nem
   `modules/audit-emulator/database.rules.json` — essas são as regras
-  corrigidas, vigentes, e são as únicas candidatas a implantação.
+  corrigidas candidatas à implantação, sujeitas à revisão e autorização de publicação.
 - Só é carregado pelo `harness/coordinator.mjs` quando a variável de
   ambiente `AUDIT_RULES_FILE` aponta explicitamente para ele, e apenas
   dentro do Emulator local, nunca contra o Firebase de produção — o

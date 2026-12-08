@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.1.1 — Stability Update (candidata à release) — 2026-12-07
+## v1.1.1 — Stability Update (candidata à release) — 2026-12-08
 
 ### Estabilidade do PvP Online
 
@@ -9,12 +9,25 @@
 - Reconciliação não destrutiva, restauração confirmada, limpeza de premove, bloqueio temporário e descarte de operações obsoletas. Publicações incertas não são republicadas automaticamente.
 - Relógio visual sincronizado durante bloqueio; exportação PGN restrita aos movimentos confirmados durante reconciliação; descarte de snapshots de rodadas antigas e contabilização correta de resultados terminais remotos validados.
 
+### Segurança do PvP Online
+
+- Fechamento estrutural de registros de sala, partida e histórico no escopo das Fases 1, 2A e 2B, com validação ampliada de tipos e formatos internos conhecidos.
+- Preservação das validações autoritativas do relógio e da validação independente de lances no cliente.
+- Controles de compatibilidade e recuperação seletiva de dados legados sintéticos no Emulator.
+
 ### Testes, auditoria e organização
 
-- Auditoria de navegador: 45/45 resultados consolidados na execução de referência, código de saída 0 e revisão independente favorável. Quatro resultados usam `controlled-fresh-handshake`; subexperimentos convencionais permanecem inconclusivos.
-- Testes e auditorias organizados em `modules/`; documentação consolidada e workflow `browser/audit test`. Regressão integrada do novo candidato pendente.
-- Ferramentas públicas de depuração removidas; coleta de eventos da auditoria por cliente, sem depender de botões ou área de transferência.
-- Regras Firebase preservadas; lockfile atualizado exclusivamente para remover a dependência de depuração. Residual R1 permanece conhecido. A aprovação não implica ausência total de defeitos nem eliminação da causa de toda rejeição inicial.
+- Testes e auditorias organizados em `modules/`, com lockfiles separados para o harness integrado e o navegador; workflow `Browser audit — Phase 1` preservado durante o desenvolvimento.
+- Execução #34: 130/130 resultados integrados e 45/45 resultados consolidados de navegador, total de 175/175. Os quatro conjuntos de regras integrados terminaram com código 0; o navegador consolidado também terminou com código 0.
+- Quatro resultados excepcionais do navegador usam `controlled-fresh-handshake`; subexperimentos convencionais permanecem inconclusivos. Reexecução verde informada pelo operador, sem inspeção individual dos respectivos artifacts.
+- Suíte rápida aprovada; suíte estendida concluída com mensagem de sucesso no Termux, segundo registro do operador (código de saída original não preservado). Foram registrados 12/12 posições perft, 420 partidas simuladas e 96.945 sucessores legítimos aceitos, sem rejeições indevidas nessa bateria.
+- Ferramentas públicas de depuração removidas; coleta controlada de eventos durante a auditoria, sem depender de botões ou área de transferência.
+
+### Limitações e publicação
+
+- Residual R1 permanece conhecido: as regras do Firebase não constituem um motor de xadrez autoritativo no servidor. A aprovação é limitada aos cenários exercitados e não garante ausência de falhas.
+- A recuperação de dados legados foi demonstrada em fixtures sintéticas; não representa inventário ou migração de produção.
+- Revisão independente final, implantação das regras candidatas e publicação da release ainda pendentes.
 
 
 ## v1.1.0 — 2026-12-01
