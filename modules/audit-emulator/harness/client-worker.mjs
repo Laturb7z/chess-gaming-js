@@ -1,4 +1,5 @@
 // Cliente por cor, com preflight antes do lobby real.
+import { randomInt, randomUUID } from 'node:crypto';
 import { installNetworkBarrier } from './network-barrier.mjs';
 import { probeTcp } from './probe-tcp.mjs';
 import {
@@ -34,7 +35,7 @@ try {
 // Importa o lobby real após redirecionar o CDN para shims locais.
 const { auditAuth } = await import('./firebase-shim-auth.mjs');
 const {
-  auditDatabase, get, ref, set, update, goOffline, goOnline,
+  auditDatabase, get, ref, set, update, goOffline, goOnline, runTransaction,
   setOffsetInjection, clearOffsetInjection,
   armTransactionGate, releaseTransactionGate,
   armReadGate, releaseReadGate,
@@ -82,6 +83,33 @@ process.on('message', async msg => {
         // Aguarda a criação assíncrona sem reimplementar o lobby.
         const code = await waitFor(() => env.elements.roomCodeInput.value || null, 8000);
         send({ type: 'reply', id: msg.id, ok: Boolean(code), code });
+        break;
+      }
+      // ST-01: deriva o payload de uma criação legítima pelo lobby e testa
+      // criação em chaves novas, autenticado normalmente, sem bypass.
+      case 'probe-create-schema': {
+        if (side !== 'white' || !/^[A-HJ-NP-Z2-9]{6}$/.test(msg.code)) throw new Error('Fixture de criação inválida');
+        const db=auditDatabase(),uid=auditAuth()?.currentUser?.uid;
+        const source=(await get(ref(db,`rooms/${msg.code}`))).val();
+        if(!uid||source?.status!=='waiting'||source.creatorSide!=='white'||source.players?.white?.uid!==uid||source.players?.black||source.match)throw new Error('Fixture não é sala legítima de espera');
+        const fixture={createdAt:source.createdAt,creatorSide:source.creatorSide,status:'waiting',round:source.round,variant:source.variant,chess960Position:source.chess960Position,timeControl:structuredClone(source.timeControl),players:{white:{uid,sessionId:randomUUID(),...(source.players.white.name?{name:source.players.white.name}:{})}}};
+        const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const freshCode=()=>Array.from({length:6},()=>alphabet[randomInt(alphabet.length)]).join('');
+        const run=async polluted=>{
+          const code=freshCode(),target=ref(db,`rooms/${code}`);
+          if((await get(target)).exists())throw new Error('Colisão em código de fixture ST-01');
+          const value=structuredClone(fixture);if(polluted)value.timeControl.auditInvalidField=true;
+          let denied=false,errorCode=null,committed=false;
+          try{
+            // A mesma forma transacional da criação real, sem sobrescrever uma sala existente.
+            try{const result=await runTransaction(target,current=>current===null?value:undefined,{applyLocally:false});committed=result.committed;}
+            catch(error){errorCode=String(error.code||error.message);denied=/permission[_ -]?denied/i.test(errorCode);if(!denied)throw error;}
+            const persisted=(await get(target)).val();
+            return {denied,errorCode,committed,persisted,expected:value};
+          }finally{if(committed)await set(target,null);}
+        };
+        const clean=await run(false),polluted=await run(true);
+        send({type:'reply',id:msg.id,ok:true,clean,polluted});
         break;
       }
       case 'join-room': {

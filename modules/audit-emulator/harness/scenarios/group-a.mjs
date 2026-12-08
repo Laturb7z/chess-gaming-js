@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import {start,publish,read,verify,call,diagnostics,sleep,pass} from './common.mjs';
+import {start,publish,read,verify,call,diagnostics,sleep,pass,waitConfirmed} from './common.mjs';
 import {samePublishedState} from '../../../../src/script/systems/onlinePublication.js';
 
 // A3: rejeição estrutural, recuperação temporal e expiração real.
 
 function clockFields(room){const m=room.match;return {round:room.round,ply:m.ply,turn:m.turn,turnStartedAt:m.turnStartedAt,budgetWhite:m.budgetWhite,budgetBlack:m.budgetBlack,timeControl:room.timeControl,outcome:room.outcome??null};}
 export const groupAScenarios=[
-{id:'A1',group:'A',classification:'real-transaction',label:'Âncora e primeiro lance legal',async run(ctx){const {s,room}=await start(ctx);assert.equal((await publish(ctx,'white',s[1])).result,'committed');verify(room,await read(ctx),s[1],'white');return pass('e4 confirmado e orçamento verificado');}},
-{id:'A2',group:'A',classification:'real-transaction',label:'Duas publicações concorrentes do mesmo ply',async run(ctx){const {s,room}=await start(ctx);const results=await Promise.all([publish(ctx,'white',s[1]),publish(ctx,'white',s[1])]);assert.equal(results.filter(r=>r.result==='committed').length,1);verify(room,await read(ctx),s[1],'white');return pass(JSON.stringify(results.map(r=>r.result)));}},
+{id:'A1',group:'A',classification:'real-transaction',label:'Âncora e primeiro lance legal',async run(ctx){const {s,room}=await start(ctx);assert.equal((await publish(ctx,'white',s[1])).result,'committed');verify(room,await waitConfirmed(ctx,s[1]),s[1],'white');return pass('e4 confirmado e orçamento verificado');}},
+{id:'A2',group:'A',classification:'real-transaction',label:'Duas publicações concorrentes do mesmo ply',async run(ctx){const {s,room}=await start(ctx);const results=await Promise.all([publish(ctx,'white',s[1]),publish(ctx,'white',s[1])]);assert.equal(results.filter(r=>r.result==='committed').length,1);verify(room,await waitConfirmed(ctx,s[1]),s[1],'white');return pass(JSON.stringify(results.map(r=>r.result)));}},
 
 {id:'A3',group:'A',classification:'synthetic-injection',label:'Rejeição estrutural por rodada inválida (guard de aplicação, nunca permission-denied do servidor)',async run(ctx){const {s,room}=await start(ctx);const r=await publish(ctx,'white',s[1],999);assert.equal(r.result,'rejected');assert.equal(r.detail.cause,'estado-inicial-invalido');assert(samePublishedState(room.match,(await read(ctx)).match));return pass('Guard estrutural (round divergente) rejeita antes de qualquer tentativa de transação real; distinto, por desenho, de A3.1 (rejeição real do servidor) e A3.2 (expiração real).');}},
 
@@ -47,11 +47,11 @@ async run(ctx){
   if(r.result!=='rejected'||end?.cause!=='permission-denied'||JSON.stringify(margins)!=='[1500,2250,2750]'||errors.length!==3||!errors.every(e=>e.classification==='rejected'&&/permission[_ -]?denied/i.test(String(e.errorCode)+' '+String(e.errorMessage)))||remaining<5000)
     return {status:'inconclusive',detail:JSON.stringify({result:r.result,margins,errors,remaining})};
   const reconcile=await call(ctx,'white',{type:'reconcile',detail:r.detail});
-  assert.equal(reconcile.result.outcome,'recovered');
-  assert.equal((await publish(ctx,'white',s[1])).result,'committed');
-  const mid=await read(ctx);verify(room,mid,s[1],'white');
-  assert.equal((await publish(ctx,'black',s[2])).result,'committed');
-  verify(mid,await read(ctx,'white'),s[2],'black');
+  assert.equal(reconcile.result.outcome,'recovered','A3.1: reconciliação: '+JSON.stringify(reconcile.result));
+  assert.equal((await publish(ctx,'white',s[1])).result,'committed','A3.1: publicação após recuperação');
+  const mid=await waitConfirmed(ctx,s[1]);verify(room,mid,s[1],'white');
+  assert.equal((await publish(ctx,'black',s[2])).result,'committed','A3.1: resposta do adversário');
+  verify(mid,await waitConfirmed(ctx,s[2]),s[2],'black');
   return pass('Três rejeições reais; margens '+margins+'; offset restaurado; orçamento estimado positivo '+remaining+'ms; estado antes/depois intacto; recovered e dois lances confirmados.');
 }
 },
@@ -65,7 +65,7 @@ async run(ctx){
   const started=await start(ctx); const {s}=started; let room=started.room;
   if(side==='black'){
     assert.equal((await publish(ctx,'white',s[1])).result,'committed');
-    room=await read(ctx,'white'); verify(started.room,room,s[1],'white');
+    room=await waitConfirmed(ctx,s[1]); verify(started.room,room,s[1],'white');
   }
   assert.equal(room.timeControl.initialTime,8000);assert.equal(room.timeControl.incrementTime,0);
   assert.equal(room.match.turn,side);
@@ -95,5 +95,5 @@ async run(ctx){
 }
 })),
 
-{id:'A4',group:'A',classification:'real-transaction',label:'Continuidade e4 e5',async run(ctx){const {s,room}=await start(ctx);assert.equal((await publish(ctx,'white',s[1])).result,'committed');const mid=await read(ctx);verify(room,mid,s[1],'white');assert.equal((await publish(ctx,'black',s[2])).result,'committed');verify(mid,await read(ctx,'white'),s[2],'black');return pass('Dois lances confirmados, orçamentos verificados');}}
+{id:'A4',group:'A',classification:'real-transaction',label:'Continuidade e4 e5',async run(ctx){const {s,room}=await start(ctx);assert.equal((await publish(ctx,'white',s[1])).result,'committed');const mid=await waitConfirmed(ctx,s[1]);verify(room,mid,s[1],'white');assert.equal((await publish(ctx,'black',s[2])).result,'committed');verify(mid,await waitConfirmed(ctx,s[2]),s[2],'black');return pass('Dois lances confirmados, orçamentos verificados');}}
 ];

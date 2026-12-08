@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 
 // O histórico visual usa símbolos distintos para brancas e pretas.
 export const continuationVisualHistory=Object.freeze(['e4','e5','♘f3','♞c6']);
@@ -43,11 +44,38 @@ export function freshTransport(wire,disconnected,restored,events){
  return {mode:'fresh-independent-session',id:route.id,generation:restored.connectionGeneration};
 }
 
+// Um encerramento legítimo pelo onDisconnect pode tornar a janela de avanço
+// impossível. Só classifica como janela não demonstrada quando há evidência
+// independente de término, match intacto, UI correspondente e nenhuma publicação.
+export function lostAdvanceWindow({previous,remote,whiteEvents,whiteUI,oldClose,advanceStartedAt}) {
+ const received=whiteEvents?.find(v=>v.event==='receive-outcome'&&v.ply===2&&v.outcome?.type==='abandon'&&v.outcome.loser==='black'&&v.timestamp>=oldClose?.at);
+ return Boolean(oldClose?.source==='remote-or-transport'&&oldClose.wasClean===true&&
+  previous?.status==='ready'&&!previous.outcome&&previous.match?.ply===2&&
+  remote?.status==='interrupted'&&remote.terminal===true&&remote.rejoinable===false&&
+  remote.interruptedBy==='black'&&remote.departureKind==='disconnected'&&remote.outcome?.type==='abandon'&&remote.outcome.loser==='black'&&
+  isDeepStrictEqual(remote.match,previous.match)&&received&&whiteUI?.overlays?.some(o=>o.label==='opponent-left-title'&&o.text.includes('VITÓRIA POR ABANDONO'))&&
+  !whiteEvents.some(v=>v.event==='invalidate-match'||v.event==='reconciliation-blocked-ui'||(v.event==='publish-start'&&v.nextPly>=3&&v.timestamp>=advanceStartedAt)));
+}
+
+// Sem interação forçada, sem alterações na página; coleta somente evidência local.
+async function inspectPage(p){
+ return p.evaluate(()=>{
+  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
+  const squares=Object.fromEntries(['g1','f3','b8','c6'].map(s=>{
+   const cell=document.querySelector(`#chessboard > [data-row="${8-Number(s[1])}"][data-col="${s.charCodeAt(0)-97}"]`);
+   if(!cell)return [s,null];const rect=cell.getBoundingClientRect(),hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+   const piece=cell.querySelector('.chess-piece');return [s,{visible:visible(cell),classes:cell.className,piece:piece?{type:piece.dataset.type,classes:piece.className}:null,hit:hit?{id:hit.id,classes:typeof hit.className==='string'?hit.className:null,inside:cell.contains(hit),overlayLabel:hit.closest('.checkmate-overlay')?.querySelector('[aria-labelledby]')?.getAttribute('aria-labelledby')??null}:null}];
+  }));
+  const overlays=[...document.querySelectorAll('.checkmate-overlay,[role="dialog"]')].filter(visible).map(e=>({label:e.querySelector('[aria-labelledby]')?.getAttribute('aria-labelledby')??e.getAttribute('aria-labelledby'),text:e.innerText.slice(0,220)}));
+  return {squares,overlays};
+ });
+}
+
 // Proxy atrasa detecção de queda; aprova só o caminho observado.
 export async function runHalfOpen(h,{freshHandshake=false}={}){
  const {pair,until,sleep,diagnostics,board,move,shim,history,storage}=h;
  const ids=['C3.2-uncertain','C3.3-late-confirmation','B3-browser','C4.1-natural-advance'];
- const e={mode:freshHandshake?'controlled-fresh-handshake':'controlled-half-open',transport:'independent-node-websocket',stage:'setup'}, verdicts={};let q;
+ const e={mode:freshHandshake?'controlled-fresh-handshake':'controlled-half-open',transport:'independent-node-websocket',stage:'setup'}, verdicts={};let q,advanceBase,advanceStartedAt;
  const observed=async(fn,ms=8000)=>{try{return await until(fn,ms);}catch(err){if(err.message==='condition timeout')return null;throw err;}};
  const evidence=()=>({...e,independentOpened:q?.wire?.independentOpened??0,transportError:q?.wire?.transportError??null,upstreamReleasedAt:q?.wire?.upstreamReleasedAt??null,upstreamClosedAt:q?.wire?.upstreamClosedAt??null,upstreamClose:q?.wire?.upstreamClose??null,transportEvents:(q?.wire?.transportEvents??[]).slice()});
  const finish=()=>Object.fromEntries(ids.map(id=>[id,{id,status:verdicts[id]??'INCONCLUSIVE',reason:verdicts[id]==='PASS'?undefined:verdicts[id]==='FAIL'?'violação de invariantes durante cenário controlado':'janela necessária não demonstrada',evidence:evidence()}]));
@@ -103,7 +131,24 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
   assert.deepEqual(after.match.state.moveHistory.map(m=>m.san),['e4','e5']);
   await until(async()=>JSON.stringify(await history(a))==='["e4","e5"]');
   const beforeMove=await events();assert(!beforeMove.some(v=>v.event==='reconciliation-recovered-ui'||v.event==='reconciliation-confirmed'));
-  e.stage='opponent-advance';await move(a,'g1','f3');const advanced=await observed(()=>live(3));if(!advanced)return finish();
+  e.stage='opponent-advance';advanceBase=after;advanceStartedAt=Date.now();
+  const captureAdvance=async()=>{
+   const remote=await read(),whiteEvents=await diagnostics(a),whiteUI=await inspectPage(a);
+   e.advanceObservation={remote:{status:remote.status,ply:remote.match?.ply,turn:remote.match?.turn,outcome:remote.outcome??null,departureKind:remote.departureKind??null,terminal:remote.terminal??null,rejoinable:remote.rejoinable??null,interruptedBy:remote.interruptedBy??null,matchPreserved:isDeepStrictEqual(remote.match,advanceBase.match)},whiteUI,whiteEvents:whiteEvents.slice(-25),blackUI:await inspectPage(b),blackEvents:(await events()).slice(-25),whiteHistory:await history(a),blackHistory:await history(b)};
+   return lostAdvanceWindow({previous:advanceBase,remote,whiteEvents,whiteUI,oldClose:wire.upstreamClose,advanceStartedAt});
+  };
+  // A leitura anterior ao handshake não garante que o onDisconnect antigo
+  // ainda não vai encerrar a sala. Registra a condição antes de clicar.
+  const lostBeforeAdvance=await captureAdvance();e.advanceBefore=e.advanceObservation;
+  if(lostBeforeAdvance){e.windowLost='confirmed-abandon-before-advance';return finish();}
+  try{await move(a,'g1','f3');}catch(error){
+   e.advanceError={name:error.name,message:String(error.message).slice(0,1800),stack:String(error.stack??'').slice(0,3000)};
+   if(error.name==='TimeoutError'&&await captureAdvance()&&['g1','f3'].some(square=>e.advanceObservation.whiteUI.squares[square]?.hit?.overlayLabel==='opponent-left-title')){
+    e.windowLost='confirmed-abandon-with-ui-before-publication';return finish();
+   }
+   throw error;
+  }
+  const advanced=await observed(()=>live(3));if(!advanced){await captureAdvance();return finish();}
   assert.deepEqual(advanced.match.state.moveHistory.map(m=>m.san),['e4','e5','Nf3']);
   const receive=await observed(async()=> (await events()).find(v=>v.event==='receive-state'&&v.ply===3&&v.timestamp>=block.timestamp));
   e.listenerAfterBlock=!!receive;e.advanceConfirmed=!!advanced;
@@ -144,7 +189,7 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
   assert.equal((await events()).filter(v=>v.event==='publish-start'&&v.nextPly===2).length,1);
   e.continuedPly=4;e.noRepublish=true;e.converged=true;e.stage='complete';for(const id of ids)verdicts[id]='PASS';
   return finish();
- }catch(error){e.error=error.name;e.reason=error.code==='ERR_ASSERTION'?'assertion failed':error.message==='condition timeout'?'condition timeout':'operation failed';if(error.message!=='condition timeout'||['setup','convergence'].includes(e.stage))for(const id of ids)verdicts[id]='FAIL';return finish();}
+ }catch(error){e.error=error.name;e.errorMessage=String(error.message).slice(0,1800);e.errorStack=String(error.stack??'').slice(0,3000);e.reason=error.code==='ERR_ASSERTION'?'assertion failed':error.message==='condition timeout'?'condition timeout':'operation failed';if(q){const snapshots=await Promise.allSettled([inspectPage(q.a),inspectPage(q.b),diagnostics(q.a),diagnostics(q.b),q.read()]);e.failureObservation=snapshots.map((r,i)=>r.status==='fulfilled'?(i===2||i===3?r.value.slice(-25):i===4?{status:r.value?.status,ply:r.value?.match?.ply,outcome:r.value?.outcome??null}:r.value):{error:String(r.reason).slice(0,300)});}if(error.message!=='condition timeout'||['setup','convergence'].includes(e.stage))for(const id of ids)verdicts[id]='FAIL';return finish();}
  finally{if(q){try{const g=await shim(q.b,'auditReadStatus');if(g?.arrived&&!g.released)await shim(q.b,'auditReleaseRead');}catch{}await q.close();}}
 }
 

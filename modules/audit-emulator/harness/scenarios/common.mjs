@@ -40,6 +40,40 @@ export async function waitConnection(ctx,side,connected,mark,timeoutMs=8000){
 export async function waitReconnected(ctx,side,mark){return (await waitConnection(ctx,side,true,mark))!==null;}
 export async function setup(ctx){const created=await call(ctx,'white',{type:'create-room'}); await call(ctx,'black',{type:'join-room',code:created.code}); const ids=await Promise.all(['white','black'].map(side=>call(ctx,side,{type:'wait-room',code:created.code}))); assert(ids[0].uid&&ids[1].uid&&ids[0].uid!==ids[1].uid); const room=await read(ctx); assert.equal(room.status,'ready'); assert.equal(room.players.white.uid,ids[0].uid); assert.equal(room.players.black.uid,ids[1].uid); for(const side of ['white','black']) { const deadline=Date.now()+8000; let connected=false; while(Date.now()<deadline){const d=await call(ctx,side,{type:'diagnostics'}); connected=d.events.filter(e=>e.event==='connection-state').at(-1)?.connected===true; if(connected)break; await new Promise(r=>setTimeout(r,100));} assert(connected,'Conexão não confirmada: '+side); } console.log('[P08] identidades distintas e sala local confirmada',created.code); room.code=created.code; /* usado pelo Grupo D (RC-08) para operações administrativas fora das regras; não é um campo gravado no banco. */ return room;}
 export async function publish(ctx,side,state,round=0){return call(ctx,side,{type:'publish',state,round,origin:'integrated-audit'});}
-export async function start(ctx){const {code}=await setup(ctx);const s=states(); assert.equal((await publish(ctx,'white',s[0])).result,'committed'); await call(ctx,'white',{type:'action',kind:'start-clock'}); const room=await read(ctx); assert.equal(room.match.ply,0); assert(room.match.turnStartedAt>0); return {s,room:{...room,code}};}
+// Uma confirmação de transação não implica entrega imediata ao outro cliente.
+// Espera somente leituras/listeners reais, sem repetir nenhuma escrita.
+export async function waitConfirmed(ctx,state,{round=0,anchor='positive',timeoutMs=5000}={}){
+ const ply=state.moveHistory.length, deadline=Date.now()+timeoutMs;
+ let evidence;
+ do {
+  const observations=await Promise.all(['white','black'].map(async side=>({side,room:await read(ctx,side),events:await diagnostics(ctx,side)})));
+  evidence=observations.map(({side,room,events})=>({side,status:room.status,outcome:room.outcome??null,round:room.round,ply:room.match?.ply,anchor:room.match?.turnStartedAt,listener:events.filter(e=>e.event==='receive-state').at(-1)}));
+  for(const {room} of observations){
+   assert.equal(room.status,'ready','Sala deixou de estar pronta: '+JSON.stringify(evidence));
+   assert(!room.outcome,'Resultado inesperado: '+JSON.stringify(evidence));
+   assert.equal(room.round,round,'Rodada divergente: '+JSON.stringify(evidence));
+   assert(!(room.match?.ply>ply),'Ply adiantado inesperado: '+JSON.stringify(evidence));
+  }
+  const matches=observations.every(({room,events})=>{
+   const m=room.match, last=events.filter(e=>e.event==='receive-state').at(-1);
+   return m?.ply===ply&&m.round===round&&m.turn===state.currentPlayer&&samePublishedState(m.state,state)&&
+    Number.isFinite(m.turnStartedAt)&&(anchor==='zero'?m.turnStartedAt===0:m.turnStartedAt>0)&&
+    last?.round===round&&last.ply===ply&&last.turn===m.turn&&last.turnStartedAt===m.turnStartedAt;
+  });
+  if(matches&&samePublishedState(observations[0].room.match,observations[1].room.match))return observations[1].room;
+  if(Date.now()<deadline)await sleep(50);
+ }while(Date.now()<deadline);
+ assert.fail('Confirmação não propagada no prazo: '+JSON.stringify({ply,anchor,evidence}));
+}
+export async function start(ctx){
+ const {code}=await setup(ctx),s=states();
+ assert.equal((await publish(ctx,'white',s[0])).result,'committed','Publicação inicial');
+ await waitConfirmed(ctx,s[0],{anchor:'zero'});
+ const action=await call(ctx,'white',{type:'action',kind:'start-clock'});
+ assert.equal(action.result,true,'Transação start-clock não confirmada: '+JSON.stringify(action));
+ const room=await waitConfirmed(ctx,s[0]);
+ assert.equal(room.match.ply,0);assert(room.match.turnStartedAt>0);
+ return {s,room:{...room,code}};
+}
 export function verify(before,after,state,side){assert.equal(after.round,before.round);assert.equal(after.match.ply,before.match.ply+1);assert.equal(after.match.turn,state.currentPlayer);assert(samePublishedState(after.match.state,state));assert(after.match.turnStartedAt>=before.match.turnStartedAt);const own=side==='white'?'budgetWhite':'budgetBlack',other=side==='white'?'budgetBlack':'budgetWhite';assert.equal(after.match[other],before.match[other]);const expected=before.match[own]-(after.match.turnStartedAt-before.match.turnStartedAt)+before.timeControl.incrementTime;assert(after.match[own]<=expected&&after.match[own]>=expected-3000);}
 export const pass=detail=>({status:'pass',detail});

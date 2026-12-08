@@ -258,3 +258,12 @@ test('histórico real distingue os cavalos das brancas e das pretas na continuid
   assert.notDeepEqual(actual,['e4','e5','♘f3','♘c6']);
  }finally{globalThis.document=previous;}
 });
+
+import {lostAdvanceWindow} from './exceptional-half-open.mjs';
+test('RC-22: só reconhece perda da janela por abandono confirmado, sem publicação ou invalidação',()=>{
+ const match={ply:2,turn:'white',state:{moveHistory:[{san:'e4'},{san:'e5'}]}};
+ const before={status:'ready',match};
+ const data={previous:before,remote:{status:'interrupted',match:structuredClone(match),terminal:true,rejoinable:false,interruptedBy:'black',departureKind:'disconnected',outcome:{type:'abandon',loser:'black'}},whiteEvents:[{event:'receive-outcome',ply:2,outcome:{type:'abandon',loser:'black'},timestamp:12}],whiteUI:{overlays:[{label:'opponent-left-title',text:'VITÓRIA POR ABANDONO!'}]},oldClose:{source:'remote-or-transport',wasClean:true,at:10},advanceStartedAt:11};
+ assert.equal(lostAdvanceWindow(data),true);
+ for(const patch of [{oldClose:null},{remote:{...data.remote,match:{...match,ply:3}}},{whiteUI:{overlays:[]}},{whiteEvents:[]},{whiteEvents:[...data.whiteEvents,{event:'publish-start',nextPly:3,timestamp:13}]},{whiteEvents:[...data.whiteEvents,{event:'invalidate-match'}]},{remote:{...data.remote,outcome:{type:'timeout',loser:'black'}}}])assert.equal(lostAdvanceWindow({...data,...patch}),false);
+});

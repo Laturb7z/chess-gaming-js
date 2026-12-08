@@ -106,7 +106,7 @@ async function main() {
       const outcome = await scenario.run({supervisor,request});
       results.push({...outcome,id:scenario.id,group:scenario.group,label:scenario.label,classification:scenario.classification});
     } catch(error) {
-      results.push({id:scenario.id,group:scenario.group,label:scenario.label,classification:scenario.classification,status:'error',detail:String(error)});
+      results.push({id:scenario.id,group:scenario.group,label:scenario.label,classification:scenario.classification,status:'error',detail:error?.stack || String(error)});
     } finally {
       const report=await supervisor.shutdown('fim-do-cenario');
       if(died || report.exits.some(e=>!e.exited)) aborted=true;

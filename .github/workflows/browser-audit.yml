@@ -113,6 +113,9 @@ jobs:
       - name: Verify baseline (BUILD_FINGERPRINT, rules hash)
         working-directory: .
         run: node modules/scripts/build-fingerprint.mjs verify
+      - name: Verify integrated synchronization controls (local unit tests)
+        working-directory: .
+        run: node --test modules/audit-emulator/harness/scenarios/common.test.mjs
       - name: Verify baseline-rules fixture provenance
         id: verify_fixture
         run: |

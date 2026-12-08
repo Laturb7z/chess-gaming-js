@@ -92,6 +92,18 @@ function expectStructural(probe, what, path, value) {
 
 export const groupCScenarios = [
   {
+    id:'C0-ST01',group:'C',classification:BASELINE?'real-create-accepted-baseline':'real-create-rejected',
+    label:`ST-01 — criação transacional de sala nova com campo desconhecido em timeControl ${MODE_NOTE}`,
+    async run(ctx){
+      const created=await call(ctx,'white',{type:'create-room'});
+      const {clean,polluted}=await call(ctx,'white',{type:'probe-create-schema',code:created.code});
+      assert.equal(clean.denied,false);assert.equal(clean.committed,true);assert.deepEqual(clean.persisted,clean.expected);
+      assert.equal(polluted.denied,!BASELINE);assert.equal(polluted.committed,BASELINE);
+      assert.deepEqual(polluted.persisted,BASELINE?polluted.expected:null);
+      return pass('Controle limpo criado; fixture contaminada '+(BASELINE?'criada e persistida':'rejeitada sem criar sala')+'.');
+    }
+  },
+  {
     id: 'C1', group: 'C', classification: BASELINE ? 'real-write-accepted-baseline' : 'real-write-rejected',
     label: `Escrita direta (update de subcaminho) de campo desconhecido em timeControl de sala existente — cobertura complementar de ST-02, NÃO de ST-01 (criação) ${MODE_NOTE}`,
     async run(ctx) {
