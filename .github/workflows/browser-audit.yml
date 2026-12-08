@@ -68,7 +68,7 @@ jobs:
           path: modules/audit-emulator/browser/artifacts/
           if-no-files-found: warn
 
-  # Regressão histórica + diferencial Fase 2A em três emuladores descartáveis.
+  # Regressão histórica + diferencial Fase 2B em quatro emuladores descartáveis.
   # O nome e caminho do workflow continuam os mesmos da branch de auditoria.
   audit_integrated_differential:
     runs-on: ubuntu-24.04
@@ -113,6 +113,9 @@ jobs:
       - name: Verify Phase 2A schema (local tests)
         working-directory: .
         run: node --test modules/tests/schema-phase2a.test.mjs
+      - name: Verify Phase 2B schema (local tests)
+        working-directory: .
+        run: node --test modules/tests/schema-phase2b.test.mjs
       - name: Verify baseline-rules fixture provenance
         id: verify_fixture
         run: |
@@ -121,6 +124,7 @@ jobs:
           test "$actual" = "$expected" || { echo "hash divergente da fixture de regras originais: $actual"; exit 1; }
           expected_phase1='55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1'
           test "$(sha256sum fixtures/database.rules.phase1.json | cut -d' ' -f1)" = "$expected_phase1"
+          test "$(sha256sum fixtures/database.rules.phase2a.json | cut -d' ' -f1)" = "0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed"
       - name: Differential run — ORIGINAL rules (isolated network, expect ACCEPTANCE in C1/C2/C4/C5)
         shell: bash
         run: |
@@ -148,7 +152,21 @@ jobs:
           '
           code=$?
           exit "$code"
-      - name: Differential run — CORRECTED rules / Fase 2A (isolated network, expect REJECTION in E1-E7)
+      - name: Differential run — PHASE 2A baseline (isolated network, expect ACCEPTANCE in F probes)
+        if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh phase2a
+          '
+          code=$?
+          exit "$code"
+      - name: Differential run — CORRECTED rules / Fase 2B (isolated network, expect REJECTION in F probes)
         if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
         shell: bash
         run: |

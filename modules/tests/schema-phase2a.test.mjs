@@ -6,7 +6,7 @@ import {captureGameState} from '../../src/script/systems/gameState.js';
 import {appendCompactOnlineTimeline,compactOnlineTimeline,expandOnlineTimeline} from '../../src/script/systems/onlineTimeline.js';
 import {auditRulesMode} from '../audit-emulator/harness/rules-mode.mjs';
 const load=path=>readFileSync(new URL(path,import.meta.url),'utf8');
-const raw=load('../../database.rules.json'), phase1Raw=load('../audit-emulator/fixtures/database.rules.phase1.json');
+const raw=load('../audit-emulator/fixtures/database.rules.phase2a.json'), phase1Raw=load('../audit-emulator/fixtures/database.rules.phase1.json');
 const rules=JSON.parse(raw),phase1=JSON.parse(phase1Raw);
 const match=rules.rules.rooms.$roomId.match, old=phase1.rules.rooms.$roomId.match;
 const state=captureGameState({chessboard:{querySelectorAll:()=>[{dataset:{type:'King-W',row:'7',col:'4'},classList:{contains:x=>x==='white'}}]},currentPlayer:'white',currentPlayer2:'black',positionHistory:['initial'],moveHistory:[],gameOver:false});
@@ -23,7 +23,7 @@ function unknowns(rule,value,path=''){
 }
 test('Fase 2A: identidade da base, cópias e escopo exato',()=>{
  assert.equal(createHash('sha256').update(phase1Raw).digest('hex'),'55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1');
- assert.equal(raw,load('../audit-emulator/database.rules.json'));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed');
  const copy=structuredClone(rules);copy.rules.rooms.$roomId.match.state=old.state;copy.rules.rooms.$roomId.match.timeline=old.timeline;assert.deepEqual(copy,phase1);
  assert.deepEqual(match.state.gameOver,old.state.gameOver);
  assert.equal(match.timeline.$entry['.validate'],old.timeline.$entry['.validate']);

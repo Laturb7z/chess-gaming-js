@@ -81,7 +81,7 @@ const SW = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-aaaaaaaaaaaa', SB = 'b'.repeat(8) + 
 // Permite sobrescrever campos de resultado na fixture R1.
 const mkState = (cp, hist, over = {}) => ({
   currentPlayer: cp, gameOver: false, gameResult: '*',
-  gameTermination: 'Partida em andamento', moveHistory: hist, resultRegistered: false, ...over
+  gameTermination: 'Partida em andamento', moveHistory: hist.map((notation, i) => ({color: i % 2 ? 'black' : 'white', notation, san: notation})), resultRegistered: false, ...over
 });
 
 function ready({ ply, turnStartedAt, budgetWhite, budgetBlack, incrementTime = 0, initialTime = 600000 }) {
@@ -97,7 +97,7 @@ function ready({ ply, turnStartedAt, budgetWhite, budgetBlack, incrementTime = 0
     presence: { [SW]: true, [SB]: true },
     match: {
       round: 0, ply, turn, state: mkState(turn, Array(ply).fill('m')),
-      timeline: Array.from({ length: ply }, (_, i) => ({ ply: i + 1, state: mkState('x', []) })),
+      timeline: Array.from({ length: ply }, (_, i) => ({ ply: i + 1, state: mkState(i % 2 ? 'white' : 'black', []) })),
       updatedAt: 5, turnStartedAt, budgetWhite, budgetBlack
     }
   };

@@ -13,6 +13,7 @@ import { groupBScenarios } from './scenarios/group-b.mjs';
 import { groupCScenarios } from './scenarios/group-c.mjs';
 import { groupDScenarios, cleanupGroupD } from './scenarios/group-d.mjs';
 import { groupEScenarios } from './scenarios/group-e.mjs';
+import { groupFScenarios, legacyPhase2Scenarios } from './scenarios/group-f.mjs';
 import { auditRulesMode } from './rules-mode.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -49,10 +50,10 @@ async function main() {
   // P08: criação real de sala e identidades distintas.
   const results = [];
   let aborted = false;
-  // Grupo C distingue regras originais das duas gerações endurecidas.
-  // Grupos D/E usam Fase 1 e Fase 2A; original mantém a regressão histórica.
+  // Original mantém A/B/C; Fase 1 acrescenta D/E. Fase 2A e candidato
+  // também exercitam F1-F10. Só o candidato testa a remediação F11/F12.
   const mode = auditRulesMode();
-  const scenarios = [...groupAScenarios, ...groupBScenarios, ...groupCScenarios, ...(mode === 'original' ? [] : [...groupDScenarios, ...groupEScenarios])];
+  const scenarios = [...groupAScenarios, ...groupBScenarios, ...groupCScenarios, ...(mode === 'original' ? [] : [...groupDScenarios, ...groupEScenarios]), ...(['phase2a','corrected'].includes(mode) ? groupFScenarios : []), ...(mode === 'corrected' ? legacyPhase2Scenarios : [])];
   const env = { AUDIT_EMULATOR: '1', NODE_OPTIONS: '' };
   // extraEnv permite orçamento curto no A3.2 sem alterar o padrão dos demais cenários.
   const spawnPair = (extraEnv = {}) => startSupervisor(['white','black'].map(id => ({id, command:process.execPath,args:['--import',REGISTER_LOADER,CLIENT,id],env:{...env,...extraEnv}})));
@@ -68,9 +69,11 @@ async function main() {
     assert.equal(hash, '269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68', 'Hash das regras originais incompatível');
   } else if (mode === 'phase1') {
     assert.equal(hash, '55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1', 'Hash da Fase 1 incompatível');
+  } else if (mode === 'phase2a') {
+    assert.equal(hash, '0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed', 'Hash da Fase 2A incompatível');
   } else {
     assert.equal(rules, readFileSync(join(HERE, '../../../database.rules.json'), 'utf8'));
-    assert.equal(hash, '0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed');
+    assert.equal(hash, '452cbd2f9a5f0a668a876996e1bea3995f8a135ab2071c1022fa80718448dede');
   }
   console.log('[audit] modo de regras verificado:', mode, hash);
   installNetworkBarrier();

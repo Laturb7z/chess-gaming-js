@@ -59,7 +59,7 @@ export async function cleanupGroupD() {
 }
 
 // Operações administrativas exclusivamente no Emulator local.
-async function adminOperation(roomCode, operation) {
+export async function adminOperation(roomCode, operation) {
   assert.equal(typeof roomCode, 'string');
   assert(/^[A-Za-z0-9]{6}$/.test(roomCode), 'Código de sala inválido');
   const env = await adminEnv();

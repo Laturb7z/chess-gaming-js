@@ -1,7 +1,7 @@
 export const origin = 'http://127.0.0.1:8088';
 export const project = 'demo-chess-audit';
 export const fingerprint = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
-export const rulesHash = '0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed';
+export const rulesHash = '452cbd2f9a5f0a668a876996e1bea3995f8a135ab2071c1022fa80718448dede';
 export const cdn = 'https://www.gstatic.com/firebasejs/10.14.1/';
 export const mapped = new Map(['app','auth','database'].map(x=>[`${cdn}firebase-${x}.js`, `/__audit/${x}.js`]));
 mapped.set('https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.3/howler.min.js','/__vendor/howler/dist/howler.min.js');

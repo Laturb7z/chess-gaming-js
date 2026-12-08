@@ -36,3 +36,5 @@ implementar a Fase 1 — ver `FASE1-SCHEMA-CLOSURE.md`, raiz do repositório).
 ## Controle da Fase 2A
 
 `database.rules.phase1.json` é a cópia byte a byte das regras da Fase 1 aprovadas na #31. SHA-256: `55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1`. Uso exclusivo no Emulator descartável com `run-differential.sh phase1`, nunca em produção. Não substitui a fixture original.
+
+`database.rules.phase2a.json` é a cópia byte a byte das regras aprovadas na #32. SHA-256: `0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed`. Uso exclusivo no Emulator descartável (`run-differential.sh phase2a`), nunca em produção.

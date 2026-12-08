@@ -1,0 +1,64 @@
+# Fase 2B — tipos e registros internos de state e timeline
+
+## Base e escopo
+
+Base reconstruída localmente a partir do pacote CI-GroupD-FixReview-AuditWorkflow, patches RC19, RC20-RC22, Fase2A e patches documentais de evidências das Fases 1 e 2A. A identidade da regra Fase 2A confere com o hash aprovado na #32. Não é uma comparação integral com a árvore remota nem uma leitura do backup local do operador. A captura da tentativa 2 da #32 confirma os dois jobs verdes; os artifacts da primeira tentativa foram consultados novamente (18/30/30 PASS e três códigos 0; browser exit 0). Nenhum novo acesso remoto ou deploy foi realizado.
+
+A mudança de regras é restrita a `match/state` e `match/timeline` e seus descendentes. Mantém a expressão monotônica de `match/state/gameOver`, as expressões `.write` e demais validações preexistentes. Os campos superiores continuam opcionais; campos null e coleções vazias são omitidos pelo RTDB. Onde um registro de peça, lance, captura, en passant ou delta existe, são exigidos os campos mínimos do formato. Não se exige `promoted` nem `san` (podem estar ausentes em formatos antigos). Os snapshots históricos não herdam a monotonicidade de gameOver.
+
+| Registro | Tratamento |
+|---|---|
+| state e estado de replay | registros não escalares, flags booleanas, variante e cores enumeradas, posição 960 inteira de 0 a 959, resultado enumerado, textos, contadores inteiros não negativos, tempos numéricos não negativos |
+| pieces | coleção de registros type/color/row/col/promoted; coordenadas inteiras 0..7, type texto, cor enumerada, promoted booleano se presente |
+| moveHistory e cauda do delta | coleção de registros color/notation/san; color e notation obrigatórios, san opcional |
+| capturedPieces | mapa white/black, registros type/image textuais |
+| enPassantTarget | quatro coordenadas inteiras 0..7, quando existente |
+| clockState | remainingTime white/black numérico não negativo, clockRunning booleano, activePlayer enumerado, incrementTime numérico não negativo; não substitui âncora/orçamentos autoritativos |
+| positionHistory e sua cauda | coleção de textos |
+| timeline/ply e historyLengths | inteiros não negativos |
+| historyDeltas | registro exige base/length/tailLength, inteiros; base >= -1, comprimentos >= 0, tail tipado conforme o histórico |
+| piecesPacked | string, não valida o JSON interno |
+
+Os registros internos conhecidos rejeitam campos extras. Os mapas de coleções usam wildcard para validar valores, mas não restringem ainda as chaves a índices canônicos nem garantem sequência densa. Não há validação de cardinalidade, comprimento total de payload, referências entre snapshots, igualdade de tailLength com quantidade real de itens, exclusividade pieces/piecesPacked, integridade semântica da posição ou legalidade dos lances. R1 continua conhecido. Esses limites permanecem explícitos; parte das invariantes já é checada pelo compactador/expansor e pelo validador local, não pelo servidor. Não declarar esta fase como eliminação completa de R1 nem como compatibilidade comprovada com todos os dados históricos reais.
+
+As fixtures do harness antes usavam registros artificiais {san,from,to}; agora produzem {color,notation,san}, como registerMove em gameHistory.js. Três interpretadores locais também usavam strings e currentPlayer='x' como placeholders; foram alinhados ao formato legítimo, sem alterar expectativas, expressões de regras ou a classificação das baterias anteriores. A suíte Fase 2A permanece disponível contra a fixture exata da geração 2A; a nova suíte confere o candidato e seu espelho. Os testes Fase 2A/2B integram test:security. Não foram alterados módulos de aplicação, lockfiles nem dependências.
+
+## Grupo F (Emulator real, preparado mas não executado nesta rodada)
+
+F1–F8: escritas de cliente autenticado em salas sintéticas distintas; mesmos dados nos dois modos. Exigir aceitação e persistência na Fase 2A, rejeição e preservação no candidato. Conferir SDK e leitura administrativa independente no Emulator. F9 usa o publicador real. F10 é controle legítimo. F11/F12 exercitam somente o candidato, com semeadura administrativa, rejeição da publicação, remoção exclusivamente do campo semeado e nova publicação aceita na mesma sala. Não se usa bypass na publicação do cliente.
+
+| ID | Prova | Fase 2A | Fase 2B |
+|---|---|---|---|
+| F1 | Tipo incorreto em currentPlayer2 | aceita | rejeita |
+| F2 | Coordenada de peça fora do tabuleiro | aceita | rejeita |
+| F3 | Coordenada inválida de en passant | aceita | rejeita |
+| F4 | Tipo inválido em remainingTime | aceita | rejeita |
+| F5 | Campo extra em registro de captura | aceita | rejeita |
+| F6 | Campo extra em registro de lance na cauda | aceita | rejeita |
+| F7 | Comprimento negativo de delta | aceita | rejeita |
+| F8 | piecesPacked não textual | aceita | rejeita |
+| F9 | Campo extra no registro do lance publicado | aceita | rejeita |
+| F10 | Snapshot completo e historyLengths legado; compactação e dois lances | aceita | aceita |
+| F11 | Snapshot com campo desconhecido, limpeza seletiva e recuperação | — | rejeita, limpa, aceita |
+| F12 | Snapshot com checkmateTitle de tipo inválido, limpeza seletiva e recuperação | — | rejeita, limpa, aceita |
+
+F11/F12 representam dados sintéticos específicos, não inventário de produção, e não autorizam nenhuma migração real. A preparação administrativa reutiliza o ambiente local do Grupo D e o cleanup do coordenador. As esperas existentes verificam a convergência de clientes sem repetir escritas. A prova de recuperação depende de o compactador preservar o campo histórico contaminado até a limpeza, e de o orçamento e a conexão continuarem válidos durante o teste; confirmar isso pelo CI.
+
+## CI e identidade
+
+O workflow mantém caminho `.github/workflows/browser-audit.yml`, nome, dois jobs, lockfiles e isolamento de rede. O job integrado acrescenta a fixture byte a byte da Fase 2A e uma quarta execução isolada. Meta (não resultado medido): original 18, Fase 1 30, Fase 2A 40 (inclui F1–F10), candidato 42 (inclui F1–F12), browser 45; total 175 resultados consolidados. Não confundir esse total com cenários independentes únicos.
+
+- Original: `269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68`.
+- Fase 1: `55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1`.
+- Fase 2A: `0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed`.
+- Candidato Fase 2B: `452cbd2f9a5f0a668a876996e1bea3995f8a135ab2071c1022fa80718448dede`.
+- BUILD_FINGERPRINT: `52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c` (inalterado).
+
+## Verificações executadas localmente
+
+- npm run test:quick: exit 0, incluindo test:security, ST (22/22), E (8/8), Fase 2A (5/5), Fase 2B (14/14) e browser unitário (27/27).
+- node --test modules/audit-emulator/harness/scenarios/common.test.mjs: 3/3.
+- node --check: 12 MJS modificados/adicionados; Bash -n e parsing YAML aprovados.
+- build-fingerprint.mjs verify: exit 0; hashes e espelho conferidos.
+- Não executados: Firebase Emulator, CI remoto e suíte estendida nesta rodada. A matriz F local avalia expressões .validate e normalização de fixtures; não demonstra autorização .write nem o comportamento do servidor. F11/F12 ainda sem execução real. Não afrouxar critérios de saída para aprovar o CI.
+- Nenhuma alteração na main, audit/browser-rev17 ou produção foi realizada remotamente. Não executar legacy-room-cleanup.mjs em produção. Manter backup da Fase 2A e revisar os novos artifacts antes de avançar.

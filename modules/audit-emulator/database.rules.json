@@ -84,251 +84,498 @@
           },
           "state": {
             "pieces": {
-              ".validate": "true"
+              ".validate": "newData.hasChildren()",
+              "$item": {
+                ".validate": "newData.hasChildren(['type','color','row','col'])",
+                "type": {
+                  ".validate": "newData.isString()"
+                },
+                "color": {
+                  ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                },
+                "row": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                },
+                "col": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                },
+                "promoted": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              }
             },
             "chessVariant": {
-              ".validate": "true"
+              ".validate": "newData.isString() && (newData.val() == 'classic' || newData.val() == 'chess960')"
             },
             "chess960Position": {
-              ".validate": "true"
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 959"
             },
             "currentPlayer": {
-              ".validate": "true"
+              ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
             },
             "currentPlayer2": {
-              ".validate": "true"
+              ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
             },
             "enPassantTarget": {
-              ".validate": "true"
+              ".validate": "newData.hasChildren(['row','col','pawnRow','pawnCol'])",
+              "row": {
+                ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+              },
+              "col": {
+                ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+              },
+              "pawnRow": {
+                ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+              },
+              "pawnCol": {
+                ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+              },
+              "$other": {
+                ".validate": "false"
+              }
             },
             "WkingMoved": {
-              ".validate": "true"
+              ".validate": "newData.isBoolean()"
             },
             "BkingMoved": {
-              ".validate": "true"
+              ".validate": "newData.isBoolean()"
             },
             "WKrookMoved": {
-              ".validate": "true"
+              ".validate": "newData.isBoolean()"
             },
             "WQrookMoved": {
-              ".validate": "true"
+              ".validate": "newData.isBoolean()"
             },
             "BKrookMoved": {
-              ".validate": "true"
+              ".validate": "newData.isBoolean()"
             },
             "BQrookMoved": {
-              ".validate": "true"
+              ".validate": "newData.isBoolean()"
             },
             "moveHistory": {
-              ".validate": "true"
+              ".validate": "newData.hasChildren()",
+              "$item": {
+                ".validate": "newData.hasChildren(['color','notation'])",
+                "color": {
+                  ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                },
+                "notation": {
+                  ".validate": "newData.isString()"
+                },
+                "san": {
+                  ".validate": "newData.isString()"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              }
             },
             "capturedPieces": {
-              ".validate": "true"
-            },
-            "gameOver": {
-              ".validate": "newData.isBoolean() && (!data.exists() || data.val() != true || newData.val() == true)"
-            },
-            "gameResult": {
-              ".validate": "true"
-            },
-            "gameTermination": {
-              ".validate": "true"
-            },
-            "gameRound": {
-              ".validate": "true"
-            },
-            "initialTimeSetting": {
-              ".validate": "true"
-            },
-            "incrementTimeSetting": {
-              ".validate": "true"
-            },
-            "gameId": {
-              ".validate": "true"
-            },
-            "resultRegistered": {
-              ".validate": "true"
-            },
-            "halfmoveClock": {
-              ".validate": "true"
-            },
-            "positionHistory": {
-              ".validate": "true"
-            },
-            "drawOfferAvailable": {
-              ".validate": "true"
-            },
-            "clockState": {
-              ".validate": "true"
-            },
-            "checkmateTitle": {
-              ".validate": "true"
-            },
-            "checkmateWinnerText": {
-              ".validate": "true"
-            },
-            "checkmateOverlayVisible": {
-              ".validate": "true"
-            },
-            "$other": {
-              ".validate": "false"
-            }
-          },
-          "timeline": {
-            "$entry": {
-              ".validate": "newData.hasChildren(['ply','state'])",
-              "ply": {
-                ".validate": "true"
-              },
-              "state": {
-                "pieces": {
-                  ".validate": "true"
-                },
-                "chessVariant": {
-                  ".validate": "true"
-                },
-                "chess960Position": {
-                  ".validate": "true"
-                },
-                "currentPlayer": {
-                  ".validate": "true"
-                },
-                "currentPlayer2": {
-                  ".validate": "true"
-                },
-                "enPassantTarget": {
-                  ".validate": "true"
-                },
-                "WkingMoved": {
-                  ".validate": "true"
-                },
-                "BkingMoved": {
-                  ".validate": "true"
-                },
-                "WKrookMoved": {
-                  ".validate": "true"
-                },
-                "WQrookMoved": {
-                  ".validate": "true"
-                },
-                "BKrookMoved": {
-                  ".validate": "true"
-                },
-                "BQrookMoved": {
-                  ".validate": "true"
-                },
-                "moveHistory": {
-                  ".validate": "true"
-                },
-                "capturedPieces": {
-                  ".validate": "true"
-                },
-                "gameOver": {
-                  ".validate": "true"
-                },
-                "gameResult": {
-                  ".validate": "true"
-                },
-                "gameTermination": {
-                  ".validate": "true"
-                },
-                "gameRound": {
-                  ".validate": "true"
-                },
-                "initialTimeSetting": {
-                  ".validate": "true"
-                },
-                "incrementTimeSetting": {
-                  ".validate": "true"
-                },
-                "gameId": {
-                  ".validate": "true"
-                },
-                "resultRegistered": {
-                  ".validate": "true"
-                },
-                "halfmoveClock": {
-                  ".validate": "true"
-                },
-                "positionHistory": {
-                  ".validate": "true"
-                },
-                "drawOfferAvailable": {
-                  ".validate": "true"
-                },
-                "clockState": {
-                  ".validate": "true"
-                },
-                "checkmateTitle": {
-                  ".validate": "true"
-                },
-                "checkmateWinnerText": {
-                  ".validate": "true"
-                },
-                "checkmateOverlayVisible": {
-                  ".validate": "true"
-                },
-                "piecesPacked": {
-                  ".validate": "true"
-                },
-                "$other": {
-                  ".validate": "false"
-                }
-              },
-              "historyLengths": {
-                "moveHistory": {
-                  ".validate": "true"
-                },
-                "positionHistory": {
-                  ".validate": "true"
-                },
-                "$other": {
-                  ".validate": "false"
-                }
-              },
-              "historyDeltas": {
-                "moveHistory": {
-                  "base": {
-                    ".validate": "true"
+              ".validate": "newData.hasChildren()",
+              "white": {
+                ".validate": "newData.hasChildren()",
+                "$item": {
+                  ".validate": "newData.hasChildren(['type','image'])",
+                  "type": {
+                    ".validate": "newData.isString()"
                   },
-                  "length": {
-                    ".validate": "true"
-                  },
-                  "tailLength": {
-                    ".validate": "true"
-                  },
-                  "tail": {
-                    ".validate": "true"
+                  "image": {
+                    ".validate": "newData.isString()"
                   },
                   "$other": {
                     ".validate": "false"
                   }
-                },
-                "positionHistory": {
-                  "base": {
-                    ".validate": "true"
+                }
+              },
+              "black": {
+                ".validate": "newData.hasChildren()",
+                "$item": {
+                  ".validate": "newData.hasChildren(['type','image'])",
+                  "type": {
+                    ".validate": "newData.isString()"
                   },
-                  "length": {
-                    ".validate": "true"
-                  },
-                  "tailLength": {
-                    ".validate": "true"
-                  },
-                  "tail": {
-                    ".validate": "true"
+                  "image": {
+                    ".validate": "newData.isString()"
                   },
                   "$other": {
                     ".validate": "false"
                   }
-                },
-                "$other": {
-                  ".validate": "false"
                 }
               },
               "$other": {
                 ".validate": "false"
               }
-            }
+            },
+            "gameOver": {
+              ".validate": "newData.isBoolean() && (!data.exists() || data.val() != true || newData.val() == true)"
+            },
+            "gameResult": {
+              ".validate": "newData.isString() && (newData.val() == '*' || newData.val() == '1-0' || newData.val() == '0-1' || newData.val() == '1/2-1/2')"
+            },
+            "gameTermination": {
+              ".validate": "newData.isString()"
+            },
+            "gameRound": {
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+            },
+            "initialTimeSetting": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "incrementTimeSetting": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "gameId": {
+              ".validate": "newData.isString()"
+            },
+            "resultRegistered": {
+              ".validate": "newData.isBoolean()"
+            },
+            "halfmoveClock": {
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+            },
+            "positionHistory": {
+              ".validate": "newData.hasChildren()",
+              "$item": {
+                ".validate": "newData.isString()"
+              }
+            },
+            "drawOfferAvailable": {
+              ".validate": "newData.isBoolean()"
+            },
+            "clockState": {
+              ".validate": "newData.hasChildren()",
+              "remainingTime": {
+                ".validate": "newData.hasChildren()",
+                "white": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0"
+                },
+                "black": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              },
+              "clockRunning": {
+                ".validate": "newData.isBoolean()"
+              },
+              "activePlayer": {
+                ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+              },
+              "incrementTime": {
+                ".validate": "newData.isNumber() && newData.val() >= 0"
+              },
+              "$other": {
+                ".validate": "false"
+              }
+            },
+            "checkmateTitle": {
+              ".validate": "newData.isString()"
+            },
+            "checkmateWinnerText": {
+              ".validate": "newData.isString()"
+            },
+            "checkmateOverlayVisible": {
+              ".validate": "newData.isBoolean()"
+            },
+            "$other": {
+              ".validate": "false"
+            },
+            ".validate": "newData.hasChildren()"
+          },
+          "timeline": {
+            "$entry": {
+              ".validate": "newData.hasChildren(['ply','state'])",
+              "ply": {
+                ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+              },
+              "state": {
+                "pieces": {
+                  ".validate": "newData.hasChildren()",
+                  "$item": {
+                    ".validate": "newData.hasChildren(['type','color','row','col'])",
+                    "type": {
+                      ".validate": "newData.isString()"
+                    },
+                    "color": {
+                      ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                    },
+                    "row": {
+                      ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                    },
+                    "col": {
+                      ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                    },
+                    "promoted": {
+                      ".validate": "newData.isBoolean()"
+                    },
+                    "$other": {
+                      ".validate": "false"
+                    }
+                  }
+                },
+                "chessVariant": {
+                  ".validate": "newData.isString() && (newData.val() == 'classic' || newData.val() == 'chess960')"
+                },
+                "chess960Position": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 959"
+                },
+                "currentPlayer": {
+                  ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                },
+                "currentPlayer2": {
+                  ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                },
+                "enPassantTarget": {
+                  ".validate": "newData.hasChildren(['row','col','pawnRow','pawnCol'])",
+                  "row": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                  },
+                  "col": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                  },
+                  "pawnRow": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                  },
+                  "pawnCol": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0 && newData.val() <= 7"
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  }
+                },
+                "WkingMoved": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "BkingMoved": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "WKrookMoved": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "WQrookMoved": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "BKrookMoved": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "BQrookMoved": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "moveHistory": {
+                  ".validate": "newData.hasChildren()",
+                  "$item": {
+                    ".validate": "newData.hasChildren(['color','notation'])",
+                    "color": {
+                      ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                    },
+                    "notation": {
+                      ".validate": "newData.isString()"
+                    },
+                    "san": {
+                      ".validate": "newData.isString()"
+                    },
+                    "$other": {
+                      ".validate": "false"
+                    }
+                  }
+                },
+                "capturedPieces": {
+                  ".validate": "newData.hasChildren()",
+                  "white": {
+                    ".validate": "newData.hasChildren()",
+                    "$item": {
+                      ".validate": "newData.hasChildren(['type','image'])",
+                      "type": {
+                        ".validate": "newData.isString()"
+                      },
+                      "image": {
+                        ".validate": "newData.isString()"
+                      },
+                      "$other": {
+                        ".validate": "false"
+                      }
+                    }
+                  },
+                  "black": {
+                    ".validate": "newData.hasChildren()",
+                    "$item": {
+                      ".validate": "newData.hasChildren(['type','image'])",
+                      "type": {
+                        ".validate": "newData.isString()"
+                      },
+                      "image": {
+                        ".validate": "newData.isString()"
+                      },
+                      "$other": {
+                        ".validate": "false"
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  }
+                },
+                "gameOver": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "gameResult": {
+                  ".validate": "newData.isString() && (newData.val() == '*' || newData.val() == '1-0' || newData.val() == '0-1' || newData.val() == '1/2-1/2')"
+                },
+                "gameTermination": {
+                  ".validate": "newData.isString()"
+                },
+                "gameRound": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                },
+                "initialTimeSetting": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0"
+                },
+                "incrementTimeSetting": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0"
+                },
+                "gameId": {
+                  ".validate": "newData.isString()"
+                },
+                "resultRegistered": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "halfmoveClock": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                },
+                "positionHistory": {
+                  ".validate": "newData.hasChildren()",
+                  "$item": {
+                    ".validate": "newData.isString()"
+                  }
+                },
+                "drawOfferAvailable": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "clockState": {
+                  ".validate": "newData.hasChildren()",
+                  "remainingTime": {
+                    ".validate": "newData.hasChildren()",
+                    "white": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0"
+                    },
+                    "black": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0"
+                    },
+                    "$other": {
+                      ".validate": "false"
+                    }
+                  },
+                  "clockRunning": {
+                    ".validate": "newData.isBoolean()"
+                  },
+                  "activePlayer": {
+                    ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                  },
+                  "incrementTime": {
+                    ".validate": "newData.isNumber() && newData.val() >= 0"
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  }
+                },
+                "checkmateTitle": {
+                  ".validate": "newData.isString()"
+                },
+                "checkmateWinnerText": {
+                  ".validate": "newData.isString()"
+                },
+                "checkmateOverlayVisible": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "piecesPacked": {
+                  ".validate": "newData.isString()"
+                },
+                "$other": {
+                  ".validate": "false"
+                },
+                ".validate": "newData.hasChildren()"
+              },
+              "historyLengths": {
+                "moveHistory": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                },
+                "positionHistory": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                },
+                "$other": {
+                  ".validate": "false"
+                },
+                ".validate": "newData.hasChildren()"
+              },
+              "historyDeltas": {
+                "moveHistory": {
+                  "base": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= -1"
+                  },
+                  "length": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                  },
+                  "tailLength": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                  },
+                  "tail": {
+                    ".validate": "newData.hasChildren()",
+                    "$item": {
+                      ".validate": "newData.hasChildren(['color','notation'])",
+                      "color": {
+                        ".validate": "newData.isString() && (newData.val() == 'white' || newData.val() == 'black')"
+                      },
+                      "notation": {
+                        ".validate": "newData.isString()"
+                      },
+                      "san": {
+                        ".validate": "newData.isString()"
+                      },
+                      "$other": {
+                        ".validate": "false"
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  },
+                  ".validate": "newData.hasChildren(['base','length','tailLength'])"
+                },
+                "positionHistory": {
+                  "base": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= -1"
+                  },
+                  "length": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                  },
+                  "tailLength": {
+                    ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 0"
+                  },
+                  "tail": {
+                    ".validate": "newData.hasChildren()",
+                    "$item": {
+                      ".validate": "newData.isString()"
+                    }
+                  },
+                  "$other": {
+                    ".validate": "false"
+                  },
+                  ".validate": "newData.hasChildren(['base','length','tailLength'])"
+                },
+                "$other": {
+                  ".validate": "false"
+                },
+                ".validate": "newData.hasChildren()"
+              },
+              "$other": {
+                ".validate": "false"
+              }
+            },
+            ".validate": "newData.hasChildren()"
           },
           "turnStartedAt": {
             ".validate": "newData.isNumber() && (!data.exists() ? (!data.parent().exists() && newData.parent().child('ply').val() == 0 && newData.val() == 0) : newData.parent().child('ply').val() == data.parent().child('ply').val() ? (newData.val() == data.val() || (data.val() == 0 && data.parent().child('ply').val() == 0 && newData.val() == now && auth.uid == data.parent().parent().child('players/white/uid').val() && data.parent().parent().child('status').val() == 'ready' && newData.parent().parent().child('status').val() == 'ready' && !data.parent().parent().child('outcome').exists() && !newData.parent().parent().child('outcome').exists() && data.parent().child('state/gameOver').val() != true)) : (data.val() > 0 && newData.val() == now))"

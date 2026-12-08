@@ -7,7 +7,7 @@ export function states(){
  const snap=()=>({pieces:pos.board.flatMap((row,r)=>row.flatMap((p,c)=>p?[{type:names[p.k],color:p.c,row:r,col:c,promoted:!!p.promoted}]:[])),currentPlayer:pos.turn, currentPlayer2:pos.turn==='white'?'black':'white', chessVariant:'classic',chess960Position:518,gameOver:false,gameResult:'*',gameTermination:'Partida em andamento',resultRegistered:false,moveHistory:structuredClone(history),...derivedGameFlags(pos)});
  const out=[snap()]; assert(matchesStartPosition(pos,out[0]));
  for(const [r,c,tr,tc,san] of [[6,4,4,4,'e4'],[1,4,3,4,'e5']]){
- const m=legalMoves(pos).find(m=>m.from[0]===r&&m.from[1]===c&&m.to[0]===tr&&m.to[1]===tc); assert(m); const prev=pos; pos=advance(pos,m); history.push({san,from:{row:r,col:c},to:{row:tr,col:tc}}); const state=snap(); assert(validateSuccessor(prev,state).ok); out.push(state);
+ const m=legalMoves(pos).find(m=>m.from[0]===r&&m.from[1]===c&&m.to[0]===tr&&m.to[1]===tc); assert(m); const prev=pos; pos=advance(pos,m); history.push({color:prev.turn,notation:san,san}); const state=snap(); assert(validateSuccessor(prev,state).ok); out.push(state);
  } return out;
 }
 export async function call(ctx,side,msg){const r=await ctx.request(ctx.supervisor,side,msg); assert(r.ok,JSON.stringify(r)); return r;}

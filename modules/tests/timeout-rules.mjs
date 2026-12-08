@@ -77,7 +77,7 @@ function check(rules, d, n, uid) {
 const SW = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-aaaaaaaaaaaa', SB = 'b'.repeat(8) + '-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const mkState = (cp, hist) => ({
   currentPlayer: cp, gameOver: false, gameResult: '*',
-  gameTermination: 'Partida em andamento', moveHistory: hist, resultRegistered: false
+  gameTermination: 'Partida em andamento', moveHistory: hist.map((notation, i) => ({color: i % 2 ? 'black' : 'white', notation, san: notation})), resultRegistered: false
 });
 
 function ready({
@@ -95,7 +95,7 @@ function ready({
     presence: { [SW]: true, [SB]: true },
     match: {
       round: 0, ply, turn, state: mkState(turn, Array(ply).fill('m')),
-      timeline: Array.from({ length: ply }, (_, i) => ({ ply: i + 1, state: mkState('x', []) })),
+      timeline: Array.from({ length: ply }, (_, i) => ({ ply: i + 1, state: mkState(i % 2 ? 'white' : 'black', []) })),
       updatedAt: 5, turnStartedAt, budgetWhite, budgetBlack
     }
   };
