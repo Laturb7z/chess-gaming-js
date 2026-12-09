@@ -14,7 +14,6 @@ const EARLY_CASTLING = [
   'r1bqkb1r/2pp1ppp/p1n2n2/1p2p3/4P3/1B3N2/PPPP1PPP/RNBQ1RK1 b kq'
 ];
 
-
 const positionKey = fen => fen?.trim().split(/\s+/).slice(0, 3).join(' ');
 
 // Carrega e consolida o livro de aberturas, evitando carregamentos repetidos

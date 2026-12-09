@@ -242,7 +242,6 @@ test('preserva tentativas originais e nunca mascara FAIL com PASS complementar',
  const final=combineExceptionalResult(row('INCONCLUSIVE','full-close'),both);assert.equal(final.evidence.approvalScope,'controlled-fresh-handshake');assert.equal(final.evidence.fullCloseStatus,'INCONCLUSIVE');assert.equal(combineExceptionalResult(row('FAIL','full-close'),both).status,'FAIL');
 });
 
-
 import {renderMoveHistoryUI} from '../../../src/script/ui/capturedPiecesUI.js';
 test('histórico real distingue os cavalos das brancas e das pretas na continuidade',()=>{
  const previous=globalThis.document;

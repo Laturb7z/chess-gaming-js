@@ -10,7 +10,7 @@ export function createChessAI({
   if (!workerUrl) {
     throw new Error("Informe o caminho do Stockfish.");
   }
-  
+
   let worker = null;
   let initialized = false;
   let initialization = null;
@@ -23,83 +23,83 @@ export function createChessAI({
   let hashSize = 32;
   let limitElo = false;
   let targetElo = 1600;
-  
+
   function send(command) {
     if (!worker) {
       throw new Error("Worker não iniciado.");
     }
-    
+
     worker.postMessage(command);
   }
-  
+
   function settlePending(error, move = null) {
     clearTimeout(moveTimer);
     if (!pending) return;
-    
+
     const request = pending;
     pending = null;
-    
+
     if (error) request.reject(error);
     else request.resolve(move);
   }
-  
+
   function destroy() {
     clearTimeout(timer);
-    
+
     const cancel = cancelInitialization;
     cancelInitialization = null;
     cancel?.();
-    
+
     settlePending(
       new Error("Análise cancelada.")
     );
-    
+
     if (worker) {
       worker.terminate();
       worker = null;
     }
-    
+
     initialized = false;
     initialization = null;
   }
-  
+
   function initialize() {
     if (initialized) {
       return Promise.resolve();
     }
-    
+
     if (initialization) {
       return initialization;
     }
-    
+
     const attempt = new Promise((resolve, reject) => {
       let finished = false;
       let uciReceived = false;
-      
+
       function fail(error) {
         if (finished) {
           destroy();
           return;
         }
-        
+
         finished = true;
         cancelInitialization = null;
-        
+
         console.error("[STOCKFISH FALHOU]", error);
-        
+
         destroy();
         reject(error);
       }
-      
+
       cancelInitialization = () => {
         finished = true;
         reject(new Error("Análise cancelada."));
       };
-      
+
       function success() {
         if (finished) return;
         finished = true;
-        
+
         clearTimeout(timer);
         cancelInitialization = null;
         initialized = true;
@@ -107,53 +107,52 @@ export function createChessAI({
         applyStrengthOptions();
         send(`setoption name Hash value ${hashSize}`);
         send(`setoption name UCI_Chess960 value ${chess960Enabled}`);
-        
+
         resolve();
       }
-      
+
       try {
-        
+
         worker = new Worker(workerUrl);
         const activeWorker = worker;
         worker.onerror = (event) => {
           if (worker !== activeWorker) return;
           console.error("[ERRO NO WORKER]", event);
-          
+
           fail(new Error(
             event.message || "Erro interno do Worker."
           ));
         };
-        
+
         worker.onmessageerror = (event) => {
           if (worker !== activeWorker) return;
           console.error("[ERRO DE MENSAGEM]", event);
-          
+
           fail(new Error(
             "Falha na comunicação com o Worker."
           ));
         };
-        
+
         worker.onmessage = (event) => {
           if (worker !== activeWorker) return;
           const lines = String(event.data).split(/\r?\n/);
-          
+
           for (const raw of lines) {
             const line = raw.trim();
             if (!line) continue;
-            
-            
+
             if (line === "uciok") {
               uciReceived = true;
               send("isready");
             }
-            
+
             else if (line === "readyok" && uciReceived) {
               success();
             }
-            
+
             else if (line.startsWith("bestmove ")) {
               const match = /^bestmove\s+([a-h][1-8][a-h][1-8][qrbn]?|\(none\))/.exec(line);
-              
+
               if (match) {
                 settlePending(
                   null,
@@ -163,7 +162,7 @@ export function createChessAI({
             }
           }
         };
-        
+
         timer = setTimeout(() => {
           fail(new Error(
             uciReceived ?
@@ -171,23 +170,23 @@ export function createChessAI({
             "Stockfish não respondeu ao uci."
           ));
         }, readyTimeout);
-        
+
         send("uci");
-        
+
       } catch (error) {
         fail(error);
       }
     });
-    
+
     initialization = attempt;
-    
+
     void attempt.catch(() => {
       if (initialization === attempt) initialization = null;
     });
-    
+
     return attempt;
   }
-  
+
   // Aplica as opções de força da Engine
   function applyStrengthOptions() {
     if (!initialized && !worker) return;
@@ -195,7 +194,7 @@ export function createChessAI({
     if (limitElo) send(`setoption name UCI_Elo value ${targetElo}`);
     else send(`setoption name Skill Level value ${skillLevel}`);
   }
-  
+
   // Define as opções avançadas da Engine
   function setAdvancedOptions({ hash = 32, limitStrength = false, elo = 1600 } = {}) {
     if (![16, 32, 64].includes(hash)) throw new RangeError('Hash inválido.');
@@ -210,7 +209,7 @@ export function createChessAI({
       applyStrengthOptions();
     }
   }
-  
+
   function setSkillLevel(level) {
     if (!Number.isInteger(level) || level < 0 || level > 20) {
       throw new Error('Skill Level deve estar entre 0 e 20.');
@@ -220,14 +219,14 @@ export function createChessAI({
       applyStrengthOptions();
     }
   }
-  
+
   function setChess960(enabled) {
     if (typeof enabled !== "boolean") throw new TypeError("Chess960 deve ser booleano.");
     if (pending) throw new Error("Não altere a variante durante a análise.");
     chess960Enabled = enabled;
     if (initialized) send(`setoption name UCI_Chess960 value ${enabled}`);
   }
-  
+
   // Obtém o melhor lance calculado pela Engine do Stockfish
   async function getBestMove({
     fen,
@@ -236,28 +235,28 @@ export function createChessAI({
     if (typeof fen !== "string" || !fen.trim()) {
       throw new Error("FEN inválida.");
     }
-    
+
     if (!Number.isInteger(moveTime) || moveTime < 1) {
       throw new Error("moveTime inválido.");
     }
-    
+
     await initialize();
-    
+
     if (pending) {
       throw new Error("Stockfish já está analisando.");
     }
-    
+
     return new Promise((resolve, reject) => {
       pending = { resolve, reject };
-      
+
       moveTimer = setTimeout(() => {
         settlePending(
           new Error("Stockfish excedeu o tempo limite.")
         );
-        
+
         destroy();
       }, moveTime + 15000);
-      
+
       try {
         send(`position fen ${fen}`);
         send(`go movetime ${moveTime}`);
@@ -267,13 +266,13 @@ export function createChessAI({
       }
     });
   }
-  
+
   function stop() {
     if (pending || (initialization && !initialized)) {
       destroy();
     }
   }
-  
+
   return {
     initialize,
     getBestMove,
@@ -304,9 +303,9 @@ export function applyStockfishMove(move, {
   if (!piece || !square || !canMovePiece(piece, rowTo, colTo, explicitCastle)) {
     throw new Error(`Lance inválido do motor: ${move}`);
   }
-  
+
   selectPiece(piece);
-  
+
   handleSquareClick({
     currentTarget: square,
     explicitCastle

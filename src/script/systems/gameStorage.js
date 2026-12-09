@@ -97,10 +97,10 @@ function openDB() {
     };
     req.onsuccess = () => {
   const db = req.result;
-  
+
   // Libera a conexão caso outra aba solicite uma atualização
   db.onversionchange = () => db.close();
-  
+
   resolve(db);
 };
 
@@ -217,15 +217,15 @@ let autoSaveStarted = false;
 
 function startAutoSave() {
   if (autoSaveStarted) return;
-  
+
   autoSaveStarted = true;
-  
+
   setInterval(persistGame, 1500);
-  
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) void persistGame();
   });
-  
+
   window.addEventListener('pagehide', () => {
     void persistGame();
   });

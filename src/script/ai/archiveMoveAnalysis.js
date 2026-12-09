@@ -16,42 +16,42 @@ import {
 function getReplayMoveUCI(before, after, move) {
   const previous = before?.pieces;
   const current = after?.pieces;
-  
+
   if (!Array.isArray(previous) || !Array.isArray(current)) {
     return null;
   }
-  
+
   const color = before.currentPlayer;
   const san = String(move?.san ?? '');
   const square = piece =>
     String.fromCharCode(97 + piece.col) + (8 - piece.row);
-  
+
   const sameSquare = (a, b) =>
     a.row === b.row && a.col === b.col;
-  
+
   // No Chess960, UCI do roque aponta para a torre.
   if (/^O-O(-O)?[+#]?$/.test(san)) {
     const isLong = san.startsWith('O-O-O');
     const king = previous.find(piece =>
       piece.color === color && getPieceKind(piece) === 'King'
     );
-    
+
     if (!king) return null;
-    
+
     if (before.chessVariant === 'chess960') {
       const rookSide = isLong ? 'Q' : 'K';
       const rook = previous.find(piece =>
         piece.color === color &&
         piece.type.startsWith(`Rook-${rookSide}-`)
       );
-      
+
       return rook ? square(king) + square(rook) : null;
     }
-    
+
     const destination = isLong ? 'c' : 'g';
     return square(king) + destination + (8 - king.row);
   }
-  
+
   const origins = previous.filter(piece =>
     piece.color === color &&
     !current.some(other =>
@@ -60,7 +60,7 @@ function getReplayMoveUCI(before, after, move) {
       getPieceKind(piece) === getPieceKind(other)
     )
   );
-  
+
   const destinations = current.filter(piece =>
     piece.color === color &&
     !previous.some(other =>
@@ -69,16 +69,16 @@ function getReplayMoveUCI(before, after, move) {
       getPieceKind(piece) === getPieceKind(other)
     )
   );
-  
+
   if (origins.length !== 1 || destinations.length !== 1) {
     return null;
   }
-  
+
   const origin = origins[0];
   const destination = destinations[0];
-  
+
   let promotion = '';
-  
+
   if (
     getPieceKind(origin) === 'Pawn' &&
     (destination.row === 0 || destination.row === 7)
@@ -89,15 +89,14 @@ function getReplayMoveUCI(before, after, move) {
       Bishop: 'b',
       Knight: 'n'
     };
-    
+
     promotion = codes[getPieceKind(destination)] ?? '';
-    
+
     if (!promotion) return null;
   }
-  
+
   return square(origin) + square(destination) + promotion;
 }
-
 
 // Lista capturas geométricas, sem en passant; Stockfish valida.
 function getSacrificeCaptureCandidates(before, after, color) {
@@ -108,7 +107,7 @@ function getSacrificeCaptureCandidates(before, after, color) {
   if (destinations.length !== 1) return [];
   const target = destinations[0];
   if (getPieceValue(target) < 3) return [];
-  
+
   const occupied = (row, col) => after.pieces.some(piece => piece.row === row && piece.col === col);
   const square = piece => String.fromCharCode(97 + piece.col) + (8 - piece.row);
   const captures = [];
@@ -135,13 +134,13 @@ function getSacrificeCaptureCandidates(before, after, color) {
       }
     }
     if (!attacks) continue;
-    
+
     const uci = square(piece) + square(target);
-    
+
     const isPromotion =
       type === 'Pawn' &&
       target.row === (piece.color === 'white' ? 0 : 7);
-    
+
     if (isPromotion) {
       for (const promotion of ['q', 'r', 'b', 'n']) {
         captures.push({
@@ -170,28 +169,28 @@ function stateAfterCapture(state, capture, color) {
     b: 'Bishop',
     n: 'Knight'
   };
-  
+
   return {
     ...state,
     pieces: state.pieces
       .filter(piece => piece !== capture.target)
       .map(piece => {
         if (piece !== capture.piece) return piece;
-        
+
         const moved = {
           ...piece,
           row: capture.target.row,
           col: capture.target.col
         };
-        
+
         if (capture.promotion) {
           const type = promotionTypes[capture.promotion];
           const suffix = piece.color === 'white' ? 'W' : 'B';
-          
+
           moved.type = `${type}-${suffix}`;
           moved.promoted = true;
         }
-        
+
         return moved;
       }),
     currentPlayer: color,
@@ -203,7 +202,7 @@ function stateAfterCapture(state, capture, color) {
 function evaluateSacrificeContinuation(simulation, score, color) {
   const immediateRecovery =
     hasImmediateMaterialRecovery(simulation);
-  
+
   const forcedMate =
     score?.type === 'mate' &&
     (
@@ -211,7 +210,7 @@ function evaluateSacrificeContinuation(simulation, score, color) {
       score.value > 0 :
       score.value < 0
     );
-  
+
   return {
     forcedMate,
     possibleFalseBrilliant: immediateRecovery && !forcedMate
@@ -279,17 +278,17 @@ export function replayStateToFEN(state) {
 // Pesquisa sequencial em um Worker exclusivo, nunca interrompe a Engine
 export function createArchiveMoveAnalysis(workerUrl) {
   let cancelActiveRun = null;
-  
+
   const searchCache = new Map();
   const MAX_CACHE_SIZE = 1000;
   const cacheNamespace = 'v33-82dbfa90ce1826aa:' + String(workerUrl);
   let cacheDB = null;
   let cacheLoadPromise = null;
-  
+
   // Recupera o cache persistente uma vez por sessão, falhas não impedem a análise
   const loadPersistentCache = () => {
     if (cacheLoadPromise) return cacheLoadPromise;
-    
+
     cacheLoadPromise = (async () => {
       try {
         cacheDB = await new Promise((resolve, reject) => {
@@ -315,10 +314,10 @@ export function createArchiveMoveAnalysis(workerUrl) {
         console.warn('Não foi possível recuperar o cache de análise.', error);
       }
     })();
-    
+
     return cacheLoadPromise;
   };
-  
+
   // Persiste o cache limitado após a conclusão da análise
   const savePersistentCache = async () => {
     if (!cacheDB) return;
@@ -330,11 +329,11 @@ export function createArchiveMoveAnalysis(workerUrl) {
         transaction.onabort = () => reject(transaction.error);
         const store = transaction.objectStore('cache');
         const request = store.get(cacheNamespace);
-        
+
         // Mescla o cache de outras abas dentro da mesma transação de escrita
         request.onsuccess = () => {
           const merged = new Map();
-          
+
           if (Array.isArray(request.result)) {
             for (const entry of request.result) {
               if (Array.isArray(entry) && typeof entry[0] === 'string' &&
@@ -343,12 +342,12 @@ export function createArchiveMoveAnalysis(workerUrl) {
               }
             }
           }
-          
+
           for (const [key, lines] of searchCache) {
             merged.delete(key);
             merged.set(key, lines);
           }
-          
+
           store.put([...merged].slice(-MAX_CACHE_SIZE), cacheNamespace);
         };
       });
@@ -356,25 +355,25 @@ export function createArchiveMoveAnalysis(workerUrl) {
       console.warn('Não foi possível salvar o cache de análise.', error);
     }
   };
-  
+
   return {
     cancel() {
       cancelActiveRun?.();
     },
-    
+
     // Verifica se todas as posições da partida possuem avaliação inicial em cache
     async hasCachedAnalysis(states) {
       if (!Array.isArray(states) || states.length < 2) return false;
-      
+
       await loadPersistentCache();
-      
+
       const isChess960 = states[0]?.chessVariant === 'chess960';
-      
+
       return states.every(state => {
         const fen = replayStateToFEN(state);
-        
+
         if (!fen) return false;
-        
+
         const key = JSON.stringify([
           isChess960,
           fen,
@@ -383,7 +382,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
           1,
           null
         ]);
-        
+
         return searchCache.has(key);
       });
     },
@@ -392,98 +391,15 @@ export function createArchiveMoveAnalysis(workerUrl) {
       forceRefresh = false
     } = {}) {
       cancelActiveRun?.();
-      
+
       let worker = null;
       let cancelled = false;
       let pending = null;
       let activeChess960 = false;
-      
+
       const ignoreCache = forceRefresh;
       const refreshedSearches = new Set();
-      
-      let analysisStartedAt = 0;
-      let phaseStartedAt = 0;
-      let currentPhase = null;
-      let performanceStats = {};
-      
-      const startPhase = name => {
-        finishPhase();
-        
-        currentPhase = name;
-        phaseStartedAt = performance.now();
-        
-        performanceStats[name] = {
-          duration: 0,
-          searches: 0,
-          cacheHits: 0,
-          engineTime: 0,
-          depth10: 0,
-          depth12: 0,
-          depth14: 0,
-          depth16: 0,
-          multiPV: 0,
-          forced: 0
-        };
-      };
-      
-      const finishPhase = () => {
-        if (!currentPhase) return;
-        
-        performanceStats[currentPhase].duration =
-          performance.now() - phaseStartedAt;
-        
-        currentPhase = null;
-      };
-      
-      const printPerformanceStats = () => {
-        finishPhase();
-        
-        const rows = Object.entries(performanceStats).map(
-          ([phase, stats]) => ({
-            'Etapa': phase,
-            'Tempo (s)': Number((stats.duration / 1000).toFixed(2)),
-            'Stockfish (s)': Number((stats.engineTime / 1000).toFixed(2)),
-            'Pesquisas': stats.searches,
-            'Cache': stats.cacheHits,
-            'Depth 10': stats.depth10,
-            'Depth 12': stats.depth12,
-            'Depth 14': stats.depth14,
-            'Depth 16': stats.depth16,
-            'MultiPV': stats.multiPV,
-            'Restritas': stats.forced
-          })
-        );
-        
-        console.log('[Análise] Diagnóstico de desempenho');
-        
-        for (const row of rows) {
-          console.log(
-            `${row.Etapa}: ${row['Tempo (s)']}s | ` +
-            `Stockfish: ${row['Stockfish (s)']}s | ` +
-            `Pesquisas: ${row.Pesquisas} | ` +
-            `Cache: ${row.Cache} | ` +
-            `MultiPV: ${row.MultiPV} | ` +
-            `Restritas: ${row.Restritas}`
-          );
-        }
-        
-        console.log(
-          'Tempo total:',
-          ((performance.now() - analysisStartedAt) / 1000).toFixed(2) + 's'
-        );
-        
-        console.log(
-          'Total de pesquisas:',
-          rows.reduce((sum, row) => sum + row.Pesquisas, 0)
-        );
-        
-        console.log(
-          'Pesquisas reaproveitadas:',
-          rows.reduce((sum, row) => sum + row.Cache, 0)
-        );
-        
-      };
-      
+
       const terminate = () => {
         cancelled = true;
         if (pending) {
@@ -515,7 +431,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
         };
         worker.postMessage(text);
       });
-      
+
       const searchPosition = async (
         fen,
         depth,
@@ -526,7 +442,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
         if (cancelled || !worker) {
           throw new Error('Análise cancelada.');
         }
-        
+
         const key = JSON.stringify([
           activeChess960,
           fen,
@@ -535,62 +451,39 @@ export function createArchiveMoveAnalysis(workerUrl) {
           multiPV,
           moveTime
         ]);
-        
-        const stats = performanceStats[currentPhase];
+
         if (
           searchCache.has(key) &&
           (!ignoreCache || refreshedSearches.has(key))
         ) {
-          if (stats) stats.cacheHits++;
           const cached = searchCache.get(key);
-          
+
           searchCache.delete(key);
           searchCache.set(key, cached);
-          
+
           return cached;
         }
-        
+
         worker.postMessage(`position fen ${fen}`);
-        
+
         const search = forcedMove ?
           ` searchmoves ${forcedMove}` :
           '';
-        
-        
-        if (stats) {
-          stats.searches++;
-          
-          const depthKey = `depth${depth}`;
-          
-          stats[depthKey] = (stats[depthKey] ?? 0) + 1;
-          
-          if (multiPV > 1) stats.multiPV++;
-          if (forcedMove) stats.forced++;
-        }
-        
-        const searchStartedAt = performance.now();
-        
-        
+
         const timeLimit = moveTime > 0 ?
           ` movetime ${moveTime}` :
           '';
-        
+
         const lines = await command(
           `go depth ${depth}${timeLimit}${search}`,
           'bestmove',
           60000
         );
-        
-        
-        if (stats) {
-          stats.engineTime += performance.now() - searchStartedAt;
-        }
-        
-        
+
         if (cancelled) {
           throw new Error('Análise cancelada.');
         }
-        
+
         const completed = Array.from({ length: multiPV },
           (_, index) => index + 1
         ).every(rank => lines.some(line =>
@@ -602,11 +495,11 @@ export function createArchiveMoveAnalysis(workerUrl) {
           /\bscore (cp|mate) -?\d+/.test(line) &&
           !/\b(lowerbound|upperbound)\b/.test(line)
         ));
-        
+
         const noLegalMove = lines.some(line =>
           /^bestmove\s+(?:\(none\)|0000)\s*$/.test(line.trim())
         );
-        
+
         const timeLimited = moveTime > 0 && multiPV === 1 && lines.some(line =>
           line.startsWith('info ') && /\bdepth [1-9]\d*\b/.test(line) &&
           /\bscore (cp|mate) -?\d+/.test(line) &&
@@ -619,7 +512,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
         );
         if (noLegalMove || ((completed || timeLimited) && validBestMove)) {
           searchCache.set(key, lines);
-          
+
           if (ignoreCache) {
             refreshedSearches.add(key);
           }
@@ -627,18 +520,17 @@ export function createArchiveMoveAnalysis(workerUrl) {
             searchCache.delete(searchCache.keys().next().value);
           }
         }
-        
+
         return lines;
       };
-      
-      
+
       const analyzePosition = async (
         fen,
         depth = 12,
         forcedMove = null,
         moveTime = null
       ) => {
-        
+
         const lines = await searchPosition(
           fen,
           depth,
@@ -646,37 +538,36 @@ export function createArchiveMoveAnalysis(workerUrl) {
           1,
           moveTime
         );
-        
+
         const bestmoveLine = [...lines].reverse().find(line => line.startsWith('bestmove '));
         const bestMove = /\bbestmove ([a-h][1-8][a-h][1-8][qrbn]?)/.exec(bestmoveLine || '')?.[1] ?? null;
         const noLegalMove = /^bestmove\s+(?:\(none\)|0000)\s*$/.test(
           bestmoveLine?.trim() ?? ''
         );
-        
+
         if (forcedMove && bestMove !== forcedMove) {
           console.warn(
             '[Análise] Pesquisa restrita inconclusiva:', { forcedMove, bestMove }
           );
-          
+
           return { score: null, bestMove, noLegalMove };
         }
-        
-        
+
         const info = [...lines].reverse().find(line =>
           line.startsWith('info ') &&
           /\bscore (cp|mate) -?\d+/.test(line) &&
           !/\bmultipv [2-9]\d*\b/.test(line) &&
           !/\b(lowerbound|upperbound)\b/.test(line)
         );
-        
+
         if (!info) return { score: null, bestMove, noLegalMove };
         const score = /\bscore (cp|mate) (-?\d+)/.exec(info);
         const sign = fen.split(' ')[1] === 'w' ? 1 : -1;
-        
+
         const pv = /\bpv\s+(.+)$/.exec(info)?.[1]
           ?.trim()
           .split(/\s+/) ?? [];
-        
+
         return {
           score: {
             type: score[1],
@@ -686,14 +577,10 @@ export function createArchiveMoveAnalysis(workerUrl) {
           bestMove,
           pv
         };
-        
+
       };
-      
+
       cancelActiveRun = terminate;
-      
-      analysisStartedAt = performance.now();
-      
-      startPhase('Inicialização');
       worker = new Worker(workerUrl);
       worker.onmessage = event => {
         if (cancelled) return;
@@ -706,7 +593,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
       };
       worker.onerror = () => {
         if (cancelled) return;
-        
+
         pending?.reject(new Error('Falha no Worker do Stockfish.'));
       };
       const results = [];
@@ -718,16 +605,17 @@ export function createArchiveMoveAnalysis(workerUrl) {
         worker.postMessage('setoption name Hash value 64');
         worker.postMessage('setoption name MultiPV value 1');
         activeChess960 = states[0]?.chessVariant === 'chess960';
-        
+
         worker.postMessage(
           'setoption name UCI_Chess960 value ' + activeChess960
         );
-        
+
         const fens = states.map(replayStateToFEN);
         if (fens.some(fen => !fen)) throw new Error('Um estado do replay não contém peças válidas.');
         const bookMoves = await getOpeningBookMoves(fens, states[0]?.chessVariant);
         if (cancelled) throw new Error('Análise cancelada.');
-        startPhase('Análise inicial');
+
+        // Avalia as posições iniciais da partida.
         const baseDepth = 12;
         const baseTime = experimental ? 120 : null;
         let before = await analyzePosition(fens[0], baseDepth, null, baseTime);
@@ -735,16 +623,16 @@ export function createArchiveMoveAnalysis(workerUrl) {
           if (cancelled) throw new Error('Análise cancelada.');
           const after = await analyzePosition(fens[i], baseDepth, null, baseTime);
           const move = states[i]?.moveHistory?.at(-1);
-          
+
           const uci = getReplayMoveUCI(
             states[i - 1],
             states[i],
             move
           );
           const color = states[i - 1].currentPlayer;
-          
+
           const isCheckmate = /#\s*$/.test(String(move?.san ?? move?.notation ?? ''));
-          
+
           const feedback = isCheckmate ?
             {
               category: 'best',
@@ -761,8 +649,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
               color,
               isBestMove: Boolean(uci && before.bestMove === uci)
             });
-          
-          
+
           results.push({
             index: i - 1,
             feedback: bookMoves.has(i - 1) ? classifyBookMove(feedback) : feedback,
@@ -777,16 +664,16 @@ export function createArchiveMoveAnalysis(workerUrl) {
             beforeFEN: fens[i - 1],
             afterFEN: fens[i]
           });
-          
+
           before = after;
-          
+
           if (!experimental &&
             !['inaccuracy', 'mistake', 'blunder'].includes(feedback?.category)) {
             onProgress?.(i, states.length - 1, results.at(-1));
           }
         }
-        
-        startPhase('Confirmação de erros');
+
+        // Confirma imprecisões e erros com avaliação aprofundada.
         const suspects = results.filter(
           result =>
           result.playedMove &&
@@ -795,30 +682,30 @@ export function createArchiveMoveAnalysis(workerUrl) {
           !/#\s*$/.test(String(result.notation ?? '')) && ['inaccuracy', 'mistake', 'blunder', 'missed']
           .includes(result.feedback.category)
         );
-        
+
         for (let j = 0; j < suspects.length; j++) {
           if (cancelled) throw new Error('Análise cancelada.');
-          
+
           const result = suspects[j];
-          
+
           const confirmationDepth = experimental ? 12 :
             result.feedback.category === 'inaccuracy' ? 14 : 16;
-          
+
           const confirmationTime = experimental ?
             150 :
             result.feedback.category === 'inaccuracy' ?
             350 :
             750;
-          
+
           const deeperBefore = await analyzePosition(
             result.beforeFEN,
             confirmationDepth,
             null,
             confirmationTime
           );
-          
+
           if (cancelled) throw new Error('Análise cancelada.');
-          
+
           const deeperAfter =
             deeperBefore.bestMove === result.playedMove ?
             deeperBefore :
@@ -834,13 +721,13 @@ export function createArchiveMoveAnalysis(workerUrl) {
               bestMove: null,
               pv: []
             };
-          
+
           if (cancelled) throw new Error('Análise cancelada.');
-          
+
           const isCheckmate = /#\s*$/.test(
             String(result.notation ?? '')
           );
-          
+
           const newFeedback = isCheckmate ?
             result.feedback :
             classifyMove({
@@ -852,7 +739,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
                 deeperBefore.bestMove === result.playedMove
               )
             });
-          
+
           if (
             result.playedMove &&
             deeperBefore.score &&
@@ -874,23 +761,21 @@ export function createArchiveMoveAnalysis(workerUrl) {
           } else {
             result.reanalyzed = false;
           }
-          
+
           onProgress?.(
             result.index + 1,
             states.length - 1,
             result
           );
         }
-        
-        
+
         // Detecta sacrifícios aceitos pelo adversário
-        startPhase('Sacrifícios aceitos');
         for (let i = 0; !experimental && i < results.length - 1; i++) {
           if (cancelled) throw new Error('Análise cancelada.');
-          
+
           const result = results[i];
           const reply = results[i + 1];
-          
+
           const classified = classifyBrilliantSacrifice({
             feedback: result.feedback,
             before: states[i],
@@ -900,17 +785,17 @@ export function createArchiveMoveAnalysis(workerUrl) {
             replyScore: reply.afterScore,
             color: result.color
           });
-          
+
           if (!classified?.brilliant || !reply.playedMove) {
             continue;
           }
-          
+
           const forced = await analyzePosition(
             result.afterFEN,
             14,
             reply.playedMove
           );
-          
+
           if (
             !forced.score ||
             !forced.pv?.length ||
@@ -918,7 +803,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
           ) {
             continue;
           }
-          
+
           // Confirma a compensação do sacrifício utilizando a avaliação aprofundada
           const confirmed = classifyBrilliantSacrifice({
             feedback: result.feedback,
@@ -929,15 +814,15 @@ export function createArchiveMoveAnalysis(workerUrl) {
             replyScore: forced.score,
             color: result.color
           });
-          
+
           if (!confirmed?.brilliant) continue;
-          
+
           const simulation = simulatePrincipalVariation(
             states[i + 1],
             forced.pv,
             result.color
           );
-          
+
           const {
             forcedMate,
             possibleFalseBrilliant
@@ -946,17 +831,16 @@ export function createArchiveMoveAnalysis(workerUrl) {
             forced.score,
             result.color
           );
-          
+
           if (
             !simulation?.simulatedMoves ||
             (simulation.simulatedMoves < 2 && !forcedMate)
           ) {
             continue;
           }
-          
-          
+
           if (possibleFalseBrilliant) continue;
-          
+
           result.feedback = confirmed;
           onProgress?.(
             i + 1,
@@ -964,60 +848,58 @@ export function createArchiveMoveAnalysis(workerUrl) {
             result
           );
         }
-        
+
         // Confirma capturas de sacrifícios recusados via pesquisa restrita
-        startPhase('Sacrifícios recusados');
         for (let i = 0; i < results.length - (experimental ? 0 : 1); i++) {
           if (cancelled) throw new Error('Análise cancelada.');
-          
+
           const result = results[i];
           const next = results[i + 1];
-          
+
           if (!['best', 'great', 'excellent'].includes(result.feedback?.category) ||
             result.feedback.winChanceLoss > 1.5 ||
             !result.beforeScore ||
             !(experimental ? result.afterScore : next?.afterScore) ||
             !result.afterScore) continue;
-          
+
           const beforeChance = scoreToWinChance(result.beforeScore);
           const replyChance = scoreToWinChance(
             experimental ? result.afterScore : next.afterScore
           );
-          
+
           if (beforeChance === null || replyChance === null) continue;
-          
+
           const forPlayer = chance =>
             result.color === 'white' ? chance : 1 - chance;
-          
+
           if (forPlayer(beforeChance) >= 0.95 ||
             forPlayer(replyChance) < 0.55) continue;
-          
+
           const candidates = getSacrificeCaptureCandidates(
             states[i],
             states[i + 1],
             result.color
           );
-          
+
           const attackers = new Set(
             candidates.map(candidate => candidate.piece)
           );
-          
+
           if (!candidates.length || attackers.size > 3 ||
             (experimental && candidates.length > 1)) continue;
-          
+
           // Não reclassifica sacrifícios aceitos na partida
           if (candidates.some(candidate =>
               candidate.uci === next?.playedMove
             )) continue;
-          
+
           let validCaptures = 0;
           let brilliant = null;
           let refuted = false;
-          
+
           for (const candidate of candidates) {
             if (cancelled) throw new Error('Análise cancelada.');
-            
-            
+
             // Verifica preliminarmente a compensação do sacrifício
             const preliminary = await analyzePosition(
               result.afterFEN,
@@ -1025,19 +907,19 @@ export function createArchiveMoveAnalysis(workerUrl) {
               candidate.uci,
               experimental ? 80 : null
             );
-            
+
             if (preliminary.noLegalMove) continue;
-            
+
             if (
               preliminary.bestMove === candidate.uci &&
               preliminary.score
             ) {
               const chance = scoreToWinChance(preliminary.score);
-              
+
               if (chance !== null) {
                 const playerChance =
                   result.color === 'white' ? chance : 1 - chance;
-                
+
                 // Descarta sacrifícios preliminarmente desfavoráveis
                 if (playerChance < 0.40) {
                   refuted = true;
@@ -1045,17 +927,16 @@ export function createArchiveMoveAnalysis(workerUrl) {
                 }
               }
             }
-            
+
             const forced = await analyzePosition(
               result.afterFEN,
               experimental ? 12 : 14,
               candidate.uci,
               experimental ? 150 : null
             );
-            
-            
+
             if (forced.noLegalMove) continue;
-            
+
             if (
               forced.bestMove !== candidate.uci ||
               !forced.score
@@ -1063,13 +944,13 @@ export function createArchiveMoveAnalysis(workerUrl) {
               refuted = true;
               break;
             }
-            
+
             const simulation = simulatePrincipalVariation(
               states[i + 1],
               forced.pv,
               result.color
             );
-            
+
             const {
               forcedMate,
               possibleFalseBrilliant
@@ -1078,7 +959,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
               forced.score,
               result.color
             );
-            
+
             if (
               !simulation?.simulatedMoves ||
               (simulation.simulatedMoves < 2 && !forcedMate)
@@ -1086,20 +967,20 @@ export function createArchiveMoveAnalysis(workerUrl) {
               refuted = true;
               break;
             }
-            
+
             if (possibleFalseBrilliant) {
               refuted = true;
               break;
             }
-            
+
             validCaptures++;
-            
+
             const simulatedReply = stateAfterCapture(
               states[i + 1],
               candidate,
               result.color
             );
-            
+
             const classified = classifyBrilliantSacrifice({
               feedback: result.feedback,
               before: states[i],
@@ -1109,74 +990,73 @@ export function createArchiveMoveAnalysis(workerUrl) {
               replyScore: forced.score,
               color: result.color
             });
-            
+
             if (!classified?.brilliant) {
               refuted = true;
               break;
             }
-            
+
             brilliant = classified;
           }
-          
+
           // Todas as capturas legais avaliadas devem preservar a compensação do sacrifício
           if (validCaptures > 0 && !refuted && brilliant) {
             result.feedback = brilliant;
             onProgress?.(i + 1, states.length - 1, result);
           }
         }
-        
-        
-        startPhase('Excelentes');
+
+        // Reavalia candidatos à classificação de lance excelente.
         const excellentCandidates = results.filter(result => {
           if (
             result.feedback?.category !== 'best' ||
             !result.playedMove ||
             /#\s*$/.test(String(result.notation ?? ''))
           ) return false;
-          
+
           const chance = scoreToWinChance(result.beforeScore);
-          
+
           if (chance === null) return false;
-          
+
           const playerChance =
             result.color === 'white' ? chance : 1 - chance;
-          
+
           if (playerChance < 0.30 || (playerChance >= 0.95 && !/x/.test(result.notation ?? ''))) {
             return false;
           }
-          
+
           return true;
         });
-        
+
         if (excellentCandidates.length) {
           worker.postMessage('setoption name MultiPV value 2');
           try {
             for (const result of excellentCandidates) {
               if (cancelled) throw new Error('Análise cancelada.');
-              
+
               if (experimental) {
                 const lines = await searchPosition(
                   result.beforeFEN, 12, null, 2, 220
                 );
-                
+
                 const sign = result.color === 'white' ? 1 : -1;
                 const ranksByDepth = new Map();
-                
+
                 for (const line of lines) {
                   if (!line.startsWith('info ') ||
                     /\b(lowerbound|upperbound)\b/.test(line)) continue;
-                  
+
                   const depth = Number(/\bdepth (\d+)/.exec(line)?.[1]);
                   const rank = Number(/\bmultipv ([12])\b/.exec(line)?.[1]);
                   const score = /\bscore (cp|mate) (-?\d+)/.exec(line);
                   const pv = /\bpv (.+)$/.exec(line)?.[1]?.trim().split(/\s+/);
-                  
+
                   if (!depth || !rank || !score || !pv?.length) continue;
-                  
+
                   if (!ranksByDepth.has(depth)) {
                     ranksByDepth.set(depth, []);
                   }
-                  
+
                   ranksByDepth.get(depth)[rank - 1] = {
                     move: pv[0],
                     pv,
@@ -1186,16 +1066,16 @@ export function createArchiveMoveAnalysis(workerUrl) {
                     }
                   };
                 }
-                
+
                 const pair = [...ranksByDepth.entries()]
                   .filter(([depth, ranks]) =>
                     depth >= 8 && ranks[0] && ranks[1]
                   )
                   .sort((a, b) => b[0] - a[0])[0]?.[1];
-                
+
                 if (pair) {
                   const [first, second] = pair;
-                  
+
                   result.alternative = second;
                   result.feedback = classifyExcellentMove({
                     feedback: result.feedback,
@@ -1207,19 +1087,19 @@ export function createArchiveMoveAnalysis(workerUrl) {
                     notation: result.notation
                   });
                 }
-                
+
                 continue;
               }
-              
+
               const preliminaryLines = await searchPosition(
                 result.beforeFEN,
                 12,
                 null,
                 2
               );
-              
+
               const preliminarySign = result.color === 'white' ? 1 : -1;
-              
+
               const preliminaryScores = [1, 2].map(rank => {
                 for (const line of [...preliminaryLines].reverse()) {
                   if (
@@ -1228,9 +1108,9 @@ export function createArchiveMoveAnalysis(workerUrl) {
                     !new RegExp(`\\bmultipv ${rank}\\b`).test(line) ||
                     /\b(lowerbound|upperbound)\b/.test(line)
                   ) continue;
-                  
+
                   const score = /\bscore (cp|mate) (-?\d+)/.exec(line);
-                  
+
                   if (score) {
                     return {
                       type: score[1],
@@ -1238,29 +1118,29 @@ export function createArchiveMoveAnalysis(workerUrl) {
                     };
                   }
                 }
-                
+
                 return null;
               });
-              
+
               const firstChance = scoreToWinChance(preliminaryScores[0]);
               const secondChance = scoreToWinChance(preliminaryScores[1]);
-              
+
               if (firstChance !== null && secondChance !== null) {
                 const preliminaryGap =
                   (firstChance - secondChance) * preliminarySign;
-                
+
                 const cpGap = preliminaryScores.every(score => score?.type === 'cp') ?
                   (preliminaryScores[0].value - preliminaryScores[1].value) * preliminarySign : 0;
                 if (preliminaryGap < 0.15 && !(/x/.test(result.notation ?? '') && cpGap >= 350)) continue;
               }
-              
+
               const lines = await searchPosition(
                 result.beforeFEN,
                 16,
                 null,
                 2
               );
-              
+
               const sign = result.color === 'white' ? 1 : -1;
               const readVariant = rank => {
                 for (const line of [...lines].reverse()) {
@@ -1269,7 +1149,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
                     /\b(lowerbound|upperbound)\b/.test(line)) continue;
                   const score = /\bscore (cp|mate) (-?\d+)/.exec(line);
                   const move = /\bpv ([a-h][1-8][a-h][1-8][qrbn]?)(?:\s|$)/.exec(line);
-                  
+
                   if (score && move) {
                     return {
                       move: move[1],
@@ -1280,19 +1160,18 @@ export function createArchiveMoveAnalysis(workerUrl) {
                       }
                     };
                   }
-                  
+
                 }
                 return null;
               };
-              
-              
+
               const first = readVariant(1);
               const second = readVariant(2);
-              
+
               result.alternative = second;
-              
+
               if (first) result.bestPV = first.pv;
-              
+
               const feedback = classifyExcellentMove({
                 feedback: result.feedback,
                 best: first,
@@ -1302,8 +1181,7 @@ export function createArchiveMoveAnalysis(workerUrl) {
                 before: states[result.index],
                 notation: result.notation
               });
-              
-              
+
               if (feedback !== result.feedback) {
                 result.feedback = feedback;
                 onProgress?.(result.index + 1, states.length - 1, result);
@@ -1313,8 +1191,8 @@ export function createArchiveMoveAnalysis(workerUrl) {
             worker?.postMessage('setoption name MultiPV value 1');
           }
         }
-        
-        startPhase('Publicação final');
+
+        // Publica os resultados finais da análise.
         for (const result of results) {
           onProgress?.(
             result.index + 1,
@@ -1322,22 +1200,18 @@ export function createArchiveMoveAnalysis(workerUrl) {
             result
           );
         }
-        
+
         if (!experimental) await savePersistentCache();
-        
+
         if (cancelled) {
           throw new Error('Análise cancelada.');
         }
-        
-        if (!experimental) {
-          printPerformanceStats();
-        }
-        
+
         return results;
-        
+
       } finally {
         terminate();
-        
+
         if (cancelActiveRun === terminate) {
           cancelActiveRun = null;
         }

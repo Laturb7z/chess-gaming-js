@@ -8,7 +8,6 @@ import {
   getMaterialBalance
 } from './principalVariation.js';
 
-
 const LABELS = Object.freeze({
   brilliant: { symbol: '!!', label: 'Lance brilhante', color: '#35b8d6' },
   excellent: { symbol: '!', label: 'Lance excelente', color: '#729cc1' },
@@ -112,7 +111,6 @@ export function classifyBrilliantSacrifice({ feedback, before, after, reply, bef
 
   if (materialLoss < 2) return feedback;
 
-
   // Exclui sacrifícios brilhantes em vantagem decisiva.
   const previousChance = scoreToWinChance(beforeScore);
 
@@ -123,7 +121,6 @@ export function classifyBrilliantSacrifice({ feedback, before, after, reply, bef
     1 - previousChance;
 
   if (previousForPlayer >= 0.95) return feedback;
-
 
   // O sacrifício precisa preservar uma avaliação favorável
   const chance = scoreToWinChance(replyScore);
@@ -187,7 +184,6 @@ function isRoutinePawnEscape(before, move, color, notation) {
 
   return attackedByPawn(from) && !attackedByPawn(to);
 }
-
 
 // Reconhece uma escolha crítica confirmada por duas variantes da mesma pesquisa
 export function classifyExcellentMove({ feedback, best, alternative, playedMove, color, before, notation } = {}) {

@@ -25,7 +25,6 @@ export function resumedTransport(wire, disconnected, restored, events) {
  return {mode:'resumed-replacement',id:route.id,generation:restored.connectionGeneration,oldCloseCode:close.code};
 }
 
-
 // Exige hello de sessão distinta e upstream original ativo.
 export function freshTransport(wire,disconnected,restored,events){
  if(!disconnected||!restored||disconnected.connected!==false||restored.connected!==true||

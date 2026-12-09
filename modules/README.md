@@ -38,7 +38,7 @@ O preflight não substitui a execução integrada. O harness Node e a auditoria 
 
 Utiliza Chromium, Playwright, SDK Firebase e dois contextos independentes com emuladores locais. O workflow instala dependências por `npm ci`, verifica o fingerprint e executa a auditoria em um namespace de rede Linux isolado, restrito ao loopback.
 
-No GitHub Actions, o workflow de desenvolvimento `Browser audit — Phase 1` (`.github/workflows/browser-audit.yml`) utiliza a branch `audit/browser-rev17` durante a auditoria. Consulte `combined.json` no artifact `browser-audit-test` e os logs e códigos de saída no artifact `audit-integrated-differential`. O job diferencial utiliza quatro instâncias descartáveis do Emulator, isoladas entre si. Os conjuntos históricos de regras existem exclusivamente para comparação local; não são candidatos à implantação.
+No GitHub Actions, o workflow manual `Browser audit — Phase 1` (`.github/workflows/browser-audit.yml`) foi executado na branch `audit/browser-rev17` durante o desenvolvimento. Consulte `combined.json` no artifact `browser-audit-test` e os logs e códigos de saída no artifact `audit-integrated-differential`. O job diferencial utiliza quatro instâncias descartáveis do Emulator, isoladas entre si. Os conjuntos históricos de regras existem exclusivamente para comparação local; não são candidatos à implantação.
 
 A auditoria coleta eventos estruturados do console por cliente, sem depender de controles de diagnóstico na interface.
 
@@ -195,7 +195,7 @@ As letras agrupam os cenários por finalidade; os números distinguem casos, nã
 | Total consolidado | 175/175 (resultados comparativos, não testes independentes únicos) |
 | Suíte estendida | Mensagem final de sucesso registrada no Termux; código de saída original não preservado |
 
-O [relatório histórico de referência](audit-emulator/browser/evidence/browser-audit-reference.zip) é anterior à #34. Os artifacts da #34 e os relatórios das fases devem ser preservados separadamente no arquivo de auditoria. A reexecução verde foi informada pelo operador, sem inspeção de seus artifacts individuais. Os resultados correspondem ao candidato validado no Emulator, não à implantação em produção.
+O [relatório histórico de referência](audit-emulator/browser/evidence/browser-audit-reference.zip) é anterior à #34. Os artifacts da #34 e os relatórios históricos `FASE1-SCHEMA-CLOSURE.md`, `FASE2A-SCHEMA-CLOSURE.md` e `FASE2B-SCHEMA-CLOSURE.md` são preservados separadamente no arquivo de revisão, fora da raiz da distribuição. Referências a esses nomes em testes e scripts remetem aos documentos arquivados. A reexecução verde foi informada pelo operador, sem inspeção de seus artifacts individuais. Os resultados da #34 correspondem ao candidato validado no Emulator, não à implantação em produção. A revisão independente posterior confirmou a integridade e reproduziu as suítes rápida e estendida (exit 0). A revalidação integrada no Termux obteve 42/42. Em 09/12/2026, os logs pós-implantação fornecidos pelo operador registraram 9/9 escritas indevidas rejeitadas; a validação funcional em produção foi confirmada pelo operador. Essas evidências não verificam independentemente o hash remoto nem a compatibilidade integral das salas legadas. A limpeza de produção foi adiada.
 
 ### Validação estrutural
 
@@ -211,6 +211,12 @@ As Fases 1, 2A e 2B ampliam o fechamento dos registros e a validação de seus t
 | `C4.1-natural-advance` | PASS | `controlled-fresh-handshake` |
 
 Os quatro resultados compartilham um experimento de reconexão com sessão independente controlada. O avanço do adversário ocorre naturalmente pelos canais normais do jogo, mas o antecedente do bloqueio é experimental. Os subexperimentos full-close e half-open com retomada convencional permanecem inconclusivos nos quatro cenários. A aprovação não comprova a recuperação de toda desconexão real nem sua frequência em produção.
+
+## Manutenção e organização
+
+O utilitário `scripts/legacy-room-cleanup.mjs` é um registro histórico da Fase 1, não validado nem autorizado para uso em produção. A recuperação administrativa foi exercitada apenas nos cenários sintéticos do Emulator. A limpeza automática de salas antigas fica fora do escopo desta versão.
+
+A organização final mantém os testes, as fixtures, os lockfiles e a instrumentação necessária ao harness. Os cinco módulos críticos permanecem byte a byte iguais aos aprovados na revisão independente; a telemetria dispensável da análise arquivada foi removida em módulo separado.
 
 ## Integridade do build
 

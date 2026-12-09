@@ -30,15 +30,15 @@ export function setupStatsUI({ clearSavedGame }) {
   const tabs = document.querySelectorAll('.stats-tab');
   const importPGNBtn = document.getElementById('import-pgn-btn');
   const importPGNInput = document.getElementById('import-pgn-input');
-  
+
   const confirmOverlay = document.getElementById('stats-confirm-overlay');
   const confirmTitle = document.getElementById('stats-confirm-title');
   const confirmMessage = document.getElementById('stats-confirm-message');
   const confirmBtn = document.getElementById('stats-confirm-btn');
   const cancelBtn = document.getElementById('stats-cancel-btn');
-  
+
   let pendingDeleteAction = null;
-  
+
   const importDialog = document.getElementById('import-pgn-dialog');
   const importText = document.getElementById('import-pgn-text');
   const importError = document.getElementById('import-pgn-error');
@@ -50,7 +50,7 @@ export function setupStatsUI({ clearSavedGame }) {
   const drafts = { PGN: '', FEN: '' };
   let format = 'PGN';
   let importing = false;
-  
+
   function selectFormat(next) {
     drafts[format] = importText.value;
     format = next;
@@ -65,7 +65,7 @@ export function setupStatsUI({ clearSavedGame }) {
   }
   fenBtn.addEventListener('click', () => selectFormat('FEN'));
   pgnBtn.addEventListener('click', () => selectFormat('PGN'));
-  
+
   importPGNBtn.addEventListener('click', () => {
     importError.hidden = true;
     importDialog.showModal();
@@ -75,7 +75,7 @@ export function setupStatsUI({ clearSavedGame }) {
   importDialog.addEventListener('cancel', event => {
     if (importing) event.preventDefault();
   });
-  
+
   // Compartilha a importação entre texto manual e arquivo
   async function importGame(readContent) {
     if (importing) return;
@@ -108,36 +108,36 @@ export function setupStatsUI({ clearSavedGame }) {
       importPGNInput.value = '';
     }
   }
-  
+
   importSubmit.addEventListener('click', () => importGame(() => importText.value));
   importPGNInput.addEventListener('change', () => {
     const file = importPGNInput.files[0];
     if (file && format === 'PGN') importGame(() => file.text());
   });
-  
+
   function openStatsConfirm(title, message, action) {
     confirmTitle.textContent = title;
     confirmMessage.textContent = message;
     pendingDeleteAction = action;
     confirmOverlay.hidden = false;
   }
-  
+
   function closeStatsConfirm() {
     confirmOverlay.hidden = true;
     pendingDeleteAction = null;
   }
-  
+
   cancelBtn.addEventListener('click', closeStatsConfirm);
-  
+
   confirmBtn.addEventListener('click', () => {
     const action = pendingDeleteAction;
     closeStatsConfirm();
-    
+
     if (action) action();
   });
-  
+
   let selectedMode = 'computer';
-  
+
   clearStatsBtn.addEventListener('click', () => {
     openStatsConfirm(
       'LIMPAR ESTATÍSTICAS?',
@@ -152,7 +152,7 @@ export function setupStatsUI({ clearSavedGame }) {
       }
     );
   });
-  
+
   clearAllBtn.addEventListener('click', () => {
     openStatsConfirm(
       'LIMPAR TODOS OS DADOS?',
@@ -163,7 +163,7 @@ export function setupStatsUI({ clearSavedGame }) {
           alert('Não foi possível limpar as estatísticas.');
           return;
         }
-        
+
         try {
           await clearSavedGame();
           window.location.reload();
@@ -174,16 +174,16 @@ export function setupStatsUI({ clearSavedGame }) {
       }
     );
   });
-  
+
   // Exibe as partidas finalizadas (arquivadas/importadas)
   function renderFinishedGames() {
     if (!finishedList) return;
-    
+
     const imported = selectedMode === 'imported';
-    
+
     document.querySelector('.finished-games-section h3').textContent =
       imported ? 'PARTIDAS IMPORTADAS' : 'PARTIDAS ENCERRADAS';
-    
+
     finishedList.replaceChildren();
     const games = getFinishedGames().filter(game => game.mode === selectedMode || (selectedMode === 'pvp' && game.mode === 'online'));
     if (!games.length) {
@@ -230,63 +230,63 @@ export function setupStatsUI({ clearSavedGame }) {
       finishedList.append(row);
     });
   }
-  
+
   document.addEventListener('chess:finished-games-updated', () => {
     if (!panel.hidden) renderFinishedGames();
   });
-  
+
   function renderStats() {
     const imported = selectedMode === 'imported';
     document.querySelector('.stats-grid').hidden = imported;
     document.getElementById('stats-rate').parentElement.hidden = imported;
     const stats = getGameStats();
     const data = stats?.[selectedMode] ?? (selectedMode === 'computer' ? { played: 0, wins: 0, losses: 0, draws: 0 } : { played: 0, whiteWins: 0, blackWins: 0, draws: 0 });
-    
+
     const isComputer = selectedMode === 'computer';
     const wins = isComputer ? data.wins : data.whiteWins;
     const losses = isComputer ? data.losses : data.blackWins;
-    
+
     document.getElementById('stats-played').textContent = data.played;
     document.getElementById('stats-wins').textContent = wins;
     document.getElementById('stats-losses').textContent = losses;
     document.getElementById('stats-draws').textContent = data.draws;
-    
+
     document.getElementById('stats-wins-label').firstChild.textContent =
       isComputer ? 'Vitórias ' : 'Vitórias brancas ';
-    
+
     document.getElementById('stats-losses-label').firstChild.textContent =
       isComputer ? 'Derrotas ' : 'Vitórias pretas ';
-    
+
     const rate = data.played ?
       (wins / data.played * 100).toFixed(1) :
       '0';
-    
+
     document.getElementById('stats-rate').textContent = `${rate}%`;
-    
+
     renderFinishedGames();
     tabs.forEach(tab => {
       tab.classList.toggle('active', tab.dataset.mode === selectedMode);
     });
   }
-  
+
   openBtn.addEventListener('click', () => {
     renderStats();
-    
+
     form.hidden = true;
     openBtn.hidden = true;
     panel.hidden = false;
-    
+
     menuPanel.classList.add('stats-open');
   });
-  
+
   closeBtn.addEventListener('click', () => {
     panel.hidden = true;
     form.hidden = false;
     openBtn.hidden = false;
-    
+
     menuPanel.classList.remove('stats-open');
   });
-  
+
   tabs.forEach(tab => {
     tab.addEventListener('click', () => {
       selectedMode = tab.dataset.mode;

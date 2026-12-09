@@ -37,12 +37,12 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
   arrowLayer.classList.add('engine-arrows-overlay');
   arrowLayer.setAttribute('aria-hidden', 'true');
   board.append(arrowLayer);
-  
+
   // Calcula posições no espaço do tabuleiro, inclusive quando ele está girado
   function drawArrows() {
     if (arrowLayer.parentElement !== board) board.append(arrowLayer);
     arrowLayer.replaceChildren();
-    
+
     if (!showArrows || !suggestions.length || getPosition()?.fen !== lastPosition) return;
     const width = board.offsetWidth;
     const height = board.offsetHeight;
@@ -61,42 +61,42 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
       const from = center(uci.slice(0, 2));
       const to = center(uci.slice(2, 4));
       if (!from || !to) continue;
-      
+
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       const distance = Math.hypot(dx, dy);
       if (distance < 1) continue;
-      
+
       const size = Math.min(
         board.querySelector(':scope > [data-row][data-col]')?.offsetWidth || 48,
         60
       );
-      
+
       const color = colors[index];
-      
+
       const fenBoard = lastPosition.split(' ')[0];
       const ranks = fenBoard.split('/');
-      
+
       const fromCol = uci.charCodeAt(0) - 97;
       const fromRow = 8 - Number(uci[1]);
-      
+
       const expandedRank = ranks[fromRow]?.replace(
         /[1-8]/g,
         number => '.'.repeat(Number(number))
       );
-      
+
       const isKnight = expandedRank?.[fromCol]?.toLowerCase() === 'n';
-      
+
       const knightMove = isKnight &&
         (
           (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > size * 1.5) ||
           (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > size * 1.5)
         );
-      
+
       let unitX = dx / distance;
       let unitY = dy / distance;
       let bend = null;
-      
+
       if (knightMove) {
         if (Math.abs(dx) > Math.abs(dy)) {
           bend = { x: to.x, y: from.y };
@@ -108,19 +108,19 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
           unitY = 0;
         }
       }
-      
+
       const endX = to.x - unitX * size * 0.23;
       const endY = to.y - unitY * size * 0.23;
-      
+
       const arrowGroup = document.createElementNS(svgNS, 'g');
       arrowGroup.setAttribute('opacity', index === 0 ? '0.65' : '0.65');
-      
+
       const line = document.createElementNS(svgNS, 'path');
-      
+
       const path = bend ?
         `M ${from.x} ${from.y} L ${bend.x} ${bend.y} L ${endX} ${endY}` :
         `M ${from.x} ${from.y} L ${endX} ${endY}`;
-      
+
       line.setAttribute('d', path);
       line.setAttribute('fill', 'none');
       line.setAttribute('stroke', color);
@@ -128,7 +128,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
       line.setAttribute('stroke-linecap', 'round');
       line.setAttribute('stroke-linejoin', 'round');
       arrowGroup.append(line);
-      
+
       const head = document.createElementNS(svgNS, 'polygon');
       const tipX = to.x + unitX * size * 0.12;
       const tipY = to.y + unitY * size * 0.12;
@@ -146,7 +146,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
     white: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘' },
     black: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞' }
   };
-  
+
   function displayMove(uci, position) {
     if (!position?.fen || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) return uci;
     const [board, side] = position.fen.split(' ');
@@ -167,7 +167,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
     const promotion = uci[4] ? '=' + (pieceSymbols[color][uci[4]] ?? uci[4].toUpperCase()) : '';
     return `${prefix}${capture ? 'x' : ''}${to}${promotion}`;
   }
-  
+
   const displayScore = score => {
     if (!score) return '—';
     if (score.type === 'mate') return `Mate ${score.value > 0 ? '+' : ''}${score.value}`;
@@ -179,13 +179,13 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
     drawArrows();
     const main = suggestions[0]?.score ??
       (noLegalMoves ? terminalScore : null);
-    
+
     const isCheckmate =
       noLegalMoves && main?.type === 'mate';
-    
+
     const isStalemate =
       noLegalMoves && main?.type === 'cp' && main.value === 0;
-    
+
     scoreElement.textContent = isCheckmate ?
       'Xeque-mate' :
       isStalemate ?
@@ -195,11 +195,11 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
       main ?
       `Brancas ${displayScore(main)}` :
       'Analisando…';
-    
+
     const cp = main ?
       (main.type === 'mate' ? Math.sign(main.value) * 1200 : main.value) :
       0;
-    
+
     bar.style.width = isCheckmate ?
       (main.value > 0 ? '100%' : '0%') :
       `${Math.max(5, Math.min(95, 50 + 45 * Math.tanh(cp / 400)))}%`;
@@ -212,7 +212,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
     movesElement.style.display = noLegalMoves ? 'none' : '';
     if (hint) {
       const position = getPosition();
-      
+
       hint.textContent = noLegalMoves ?
         'Não há lances legais nesta posição.' :
         position?.canPlay && position?.fen && !position?.finished && position?.turn ?
@@ -251,7 +251,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
       });
       movesElement.append(chip);
     }
-    
+
   };
   const destroyWorker = () => {
     cancelSearch?.();
@@ -312,7 +312,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
     };
     worker.postMessage('uci');
   });
-  
+
   async function analyze(position) {
     const token = generation;
     busy = true;
@@ -332,10 +332,10 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
             const line = raw.trim();
             if (line.startsWith('info ') && !line.includes(' pv ')) {
               const score = /\bscore\s+(cp|mate)\s+(-?\d+)/.exec(line);
-              
+
               if (score) {
                 const value = Number(score[2]);
-                
+
                 if (score[1] === 'mate' && value === 0) {
                   terminalScore = {
                     type: 'mate',
@@ -349,7 +349,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
                 }
               }
             }
-            
+
             if (line.startsWith('info ') && line.includes(' pv ')) {
               const pv = /\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/.exec(line);
               const score = /\bscore\s+(cp|mate)\s+(-?\d+)/.exec(line);
@@ -393,7 +393,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
       if (token === generation) busy = false;
     }
   }
-  
+
   function tick() {
     if (!showEvaluation && !showAssistance && !showArrows) return;
     const position = getPosition();
@@ -416,7 +416,7 @@ export function createEngineAssistance({ workerUrl, getPosition, playMove }) {
       for (const button of movesElement.querySelectorAll('button')) button.disabled = busy || !position.canPlay;
     }
   }
-  
+
   pollTimer = setInterval(tick, 650);
   return {
     configure({ evaluation: evalEnabled, assistance: assistEnabled, arrows: arrowsEnabled = false, variant = 'classic' }) {

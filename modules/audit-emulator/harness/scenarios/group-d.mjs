@@ -1,33 +1,7 @@
-// Grupo D — compatibilidade com dados legados (RC-08 / ST-12A-D), contra o
-// Firebase Realtime Database Emulator REAL.
-//
-// Diferença essencial em relação aos Grupos A/B/C: aqui é necessário
-// reproduzir uma sala gravada ANTES da Fase 1 (campo desconhecido já
-// presente), o que as regras corrigidas, já carregadas no Emulator, não
-// permitem a nenhum cliente autenticado escrever (ver Grupo C). A única via
-// é a sessão ADMINISTRATIVA que @firebase/rules-unit-testing oferece
-// (`withSecurityRulesDisabled`), que ignora as regras — nunca disponível a
-// um jogador real, apenas a este harness de auditoria.
-//
-// SEPARAÇÃO EXPLÍCITA (pedida na autorização): toda função cujo nome começa
-// com `admin` executa fora das regras (bypass), simulando uma operação de
-// infraestrutura (migração/limpeza) feita pelo operador do banco — nunca uma
-// ação de um jogador. Todo o resto do cenário (criação de sala, lances,
-// leituras) continua passando pelos mesmos clientes autenticados reais dos
-// Grupos A/B/C, sujeitos às regras normalmente.
-//
-// AVISO DE VERIFICAÇÃO: o uso de `withSecurityRulesDisabled`/`context.database()`
-// não pôde ser exercitado nem uma vez contra um Emulator real neste ambiente
-// (sem acesso de rede para instalar firebase-tools/@firebase/rules-unit-testing
-// — mesma limitação já divulgada em FASE1-SCHEMA-CLOSURE.md). O código abaixo
-// segue a API pública documentada do pacote na versão fixada em
-// modules/audit-emulator/package.json (@firebase/rules-unit-testing 3.0.4),
-// mas só foi verificado sintaticamente (`node --check`) — não há aqui
-// nenhuma evidência de execução real para o Grupo D. Primeira prioridade ao
-// rodar isto de verdade: confirmar que `context.database()` de fato devolve
-// uma instância que ignora as regras para RTDB nesta versão; se o nome do
-// método divergir, o erro será imediato e explícito (TypeError), não um
-// falso-negativo silencioso.
+// Grupo D: compatibilidade e recuperação seletiva de dados legados sintéticos no Firebase Emulator.
+// As operações administrativas simulam infraestrutura de migração, não ações autorizadas a jogadores.
+// Os demais fluxos utilizam clientes autenticados sujeitos às regras do Emulator.
+// O histórico da Fase 1 registra as limitações iniciais; as execuções posteriores estão documentadas em modules/README.md.
 
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
@@ -35,12 +9,7 @@ import { AUDIT_PROJECT_ID, AUDIT_DB_HOST, AUDIT_DB_PORT } from '../config.mjs';
 import { start, publish, read, verify, call, pass } from './common.mjs';
 
 let adminEnvPromise;
-// Ambiente administrativo PRÓPRIO deste grupo — deliberadamente distinto do
-// `rulesEnv` criado em coordinator.mjs (que é descartado logo após a
-// verificação inicial de integridade das regras). Não chama `.cleanup()`
-// durante os cenários: cada cenário opera só na própria sala (criada via
-// client real), então não há necessidade de particionar/zerar dados entre
-// cenários.
+// Ambiente administrativo separado do coordenador, reutilizado apenas nos cenários locais do Grupo D.
 function adminEnv() {
   if (!adminEnvPromise) {
     adminEnvPromise = initializeTestEnvironment({

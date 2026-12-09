@@ -1,54 +1,8 @@
-// Grupo C — fechamento estrutural de schema (Fase 1) contra o Firebase
-// Realtime Database Emulator REAL, reaproveitando a infraestrutura dos
-// Grupos A/B: cliente Node real (onlineLobby.js sem alterações), sala real
-// criada pelo app, e escritas diretas ("raw-write") equivalentes ao que um
-// atacante faria por fora de publishState — generalização do mecanismo já
-// usado por P11/'rules-negative-probe' (ver client-worker.mjs).
-//
-// Revisão cruzada incorporada nesta versão:
-//
-// RC-06 (rotulagem): C1/C2 escrevem num subcaminho de uma sala JÁ CRIADA
-// (status 'ready'), não durante a criação da sala. NÃO são equivalentes a
-// ST-01 (criação). São cobertura complementar de ST-02/ST-05 — escrita a uma
-// sala existente. Rotulado explicitamente abaixo, sem equiparar a ST-01.
-//
-// RC-05 (forma da escrita / controle diferencial):
-//   (a) Além da escrita direta ao subcaminho (`update` em
-//       rooms/{code}/timeControl ou /match — C1/C2), foram adicionadas C4/C5,
-//       que fazem um `update` multi-caminho ANCORADO NA RAIZ DA SALA
-//       (rooms/{code}, com chave 'timeControl/auditInvalidField' ou
-//       'match/auditInvalidField') — a forma mais fiel ao que um cliente real
-//       (ou o próprio onlineLobby.js) faz, e que exercita também a condição
-//       .write em cascata da raiz da sala, não só o .validate do nó
-//       específico. C1/C2 continuam isolando o nó mais estreitamente.
-//   (b) Controle diferencial: todo este arquivo é sensível à variável de
-//       ambiente AUDIT_RULES_FILE (lida por coordinator.mjs). Quando ausente
-//       (padrão), roda contra as regras CORRIGIDAS da Fase 1 e espera
-//       REJEIÇÃO. Quando definida (ex.: apontando para as regras originais,
-//       anteriores ao fechamento), roda a mesma escrita e espera ACEITAÇÃO —
-//       provando, pela diferença real de comportamento no mesmo Emulator e
-//       com os mesmos cenários, que é o fechamento de schema desta Fase 1 (e
-//       não alguma outra regra preexistente) que causa a rejeição.
-//
-// Escopo coberto aqui (execução real, não apenas o interpretador local de
-// modules/tests/schema-closure.mjs):
-//   C1 — update no subcaminho timeControl de uma sala existente.
-//   C2 — update no subcaminho match de uma sala existente.
-//   C4 — update multi-caminho ancorado na raiz da sala, campo em timeControl.
-//   C5 — update multi-caminho ancorado na raiz da sala, campo em match.
-//   C3 — controle positivo: após C1/C2/C4/C5 serem tentados (aceitos ou
-//        rejeitados, conforme o conjunto de regras em vigor), um lance
-//        legítimo real continua funcionando normalmente.
-//
-// Deliberadamente NÃO incluído aqui (ver FASE1-SCHEMA-CLOSURE.md,
-// "Pendências para execução real no Emulator"): os equivalentes de ST-12A/
-// B/C/D (sala com poluição preexistente DE ANTES da correção, coexistindo
-// com as regras já corrigidas). Isso exige semear o campo ignorando as
-// regras atualmente carregadas (via `withSecurityRulesDisabled` de
-// @firebase/rules-unit-testing) — API não usada em nenhum outro lugar deste
-// harness e não exercitada neste ambiente (sem Emulator real disponível).
-// Preferimos não incluir código de segurança não verificado a presumir que
-// a chamada está correta. Continua pendente, registrado explicitamente.
+// Grupo C: valida o fechamento estrutural da Fase 1 em salas sintéticas no Emulator.
+// C0 cobre criação; C1/C2/C4/C5 cobrem salas existentes; C3 verifica a continuidade legítima.
+// RC-05: compara os conjuntos de regras históricos sob as mesmas condições locais.
+// RC-06: distingue os cenários de criação dos cenários de atualização de sala.
+// A compatibilidade de registros legados é tratada separadamente pelo Grupo D.
 
 import assert from 'node:assert/strict';
 import { auditRulesMode } from '../rules-mode.mjs';

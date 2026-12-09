@@ -1,13 +1,5 @@
-// Fase 1 — fechamento estrutural de timeControl e match (ST-01 a ST-20, exceto a
-// subdivisão administrativa/produção de ST-12, que exige o Firebase Emulator real
-// e/ou credenciais de produção e está documentada separadamente em
-// modules/scripts/legacy-room-cleanup.mjs e FASE1-SCHEMA-CLOSURE.md).
-//
-// Usa a mesma técnica de modules/tests/timeout-rules.mjs: as expressões
-// .validate/.write são extraídas do database.rules.json real e executadas
-// literalmente (new Function) contra fixtures sintéticas — não é o Firebase
-// Emulator (sem rede/Java), mas também não é inferência a partir do texto:
-// é a regra de verdade, executada.
+// Verifica o fechamento estrutural da Fase 1 com expressões das regras e fixtures sintéticas.
+// O interpretador local não substitui o Firebase Emulator; ST-12D exige validação administrativa separada.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';

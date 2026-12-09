@@ -285,7 +285,6 @@ T(A, 'Timeout tardio: não pode trocar perdedor', absentRoom, n => { closeTimeou
 T(A, 'Timeout tardio: não pode substituir resultado anterior', () => { const d = absentRoom(); d.outcome = { type: 'resign', loser: 'black' }; return d; }, closeTimeout, 'W');
 T(A, 'Timeout tardio: relógio legado não permite timeout', () => { const d = absentRoom(); delete d.match.turnStartedAt; delete d.match.budgetWhite; delete d.match.budgetBlack; return d; }, closeTimeout, 'W');
 
-
 const paused = () => ready({ply: 0, turnStartedAt: 0, budgetWhite: 600000, budgetBlack: 600000});
 T(L, 'Início único pelas brancas', paused, n => { n.match.turnStartedAt = NOW; }, 'W');
 T(A, 'Terceiro não inicia relógio', paused, n => { n.match.turnStartedAt = NOW; }, 'X');

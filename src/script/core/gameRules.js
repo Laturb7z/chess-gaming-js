@@ -14,26 +14,26 @@ export function isSquareAttacked(row, col, attackerColor, board = document) {
   const pieces = board.querySelectorAll(
     `.chess-piece.${attackerColor}`
   );
-  
+
   for (const piece of pieces) {
     const pieceRow = Number(piece.dataset.row);
     const pieceCol = Number(piece.dataset.col);
     const pieceType = piece.dataset.type;
-    
+
     const rowDiff = row - pieceRow;
     const colDiff = col - pieceCol;
-    
+
     const absRowDiff = Math.abs(rowDiff);
     const absColDiff = Math.abs(colDiff);
-    
+
     if (pieceType === "Pawn") {
       const direction = attackerColor === "white" ? -1 : 1;
-      
+
       if (rowDiff === direction && absColDiff === 1) {
         return true;
       }
     }
-    
+
     if (pieceType.startsWith("Knight")) {
       if (
         (absRowDiff === 2 && absColDiff === 1) ||
@@ -42,7 +42,7 @@ export function isSquareAttacked(row, col, attackerColor, board = document) {
         return true;
       }
     }
-    
+
     if (pieceType.startsWith("Bishop")) {
       if (
         absRowDiff === absColDiff &&
@@ -52,7 +52,7 @@ export function isSquareAttacked(row, col, attackerColor, board = document) {
         return true;
       }
     }
-    
+
     if (pieceType.startsWith("Rook")) {
       if (
         (rowDiff === 0 || colDiff === 0) &&
@@ -62,7 +62,7 @@ export function isSquareAttacked(row, col, attackerColor, board = document) {
         return true;
       }
     }
-    
+
     if (pieceType.startsWith("Queen")) {
       if (
         (
@@ -76,14 +76,14 @@ export function isSquareAttacked(row, col, attackerColor, board = document) {
         return true;
       }
     }
-    
+
     if (pieceType.startsWith("King")) {
       if (Math.max(absRowDiff, absColDiff) === 1) {
         return true;
       }
     }
   }
-  
+
   return false;
 }
 
@@ -94,15 +94,15 @@ export function isCheck(color, board = document) {
     `#chessboard .chess-piece.${color}.king` :
     `.chess-piece.${color}.king`
   );
-  
+
   if (!king) return false;
-  
+
   const kingRow = Number(king.dataset.row);
   const kingCol = Number(king.dataset.col);
-  
+
   const opponentColor =
     color === 'white' ? 'black' : 'white';
-  
+
   return isSquareAttacked(
     kingRow,
     kingCol,
@@ -126,22 +126,22 @@ export function isInsufficientMaterial() {
   const pieces = [
     ...document.querySelectorAll('#chessboard .chess-piece')
   ];
-  
+
   const remainingPieces = pieces.filter(
     piece => !piece.dataset.type.includes('King')
   );
-  
+
   if (remainingPieces.length === 0) {
     return true;
   }
-  
+
   if (remainingPieces.length === 1) {
     const type = remainingPieces[0].dataset.type;
-    
+
     return type.includes('Bishop') ||
       type.includes('Knight');
   }
-  
+
   if (
     remainingPieces.length >= 2 &&
     remainingPieces.every(
@@ -151,13 +151,13 @@ export function isInsufficientMaterial() {
     const bishopColors = remainingPieces.map(piece => {
       const row = Number(piece.dataset.row);
       const col = Number(piece.dataset.col);
-      
+
       return (row + col) % 2;
     });
-    
+
     return bishopColors.every(color => color === bishopColors[0]);
   }
-  
+
   return false;
 }
 
@@ -168,9 +168,9 @@ export function hasPotentialMatingMaterial(color) {
       `#chessboard .chess-piece.${color}`
     )
   ].filter(piece => !piece.dataset.type.includes('King'));
-  
+
   if (pieces.length === 0) return false;
-  
+
   if (pieces.some(piece =>
       piece.dataset.type === 'Pawn' ||
       piece.dataset.type.includes('Rook') ||
@@ -178,33 +178,33 @@ export function hasPotentialMatingMaterial(color) {
     )) {
     return true;
   }
-  
+
   const bishops = pieces.filter(piece =>
     piece.dataset.type.includes('Bishop')
   );
-  
+
   const knights = pieces.filter(piece =>
     piece.dataset.type.includes('Knight')
   );
-  
+
   if (knights.length >= 2) return true;
-  
+
   if (bishops.length > 0 && knights.length > 0) return true;
-  
+
   const bishopSquareColors = new Set(
     bishops.map(piece =>
       (Number(piece.dataset.row) + Number(piece.dataset.col)) % 2
     )
   );
-  
+
   if (bishopSquareColors.size >= 2) return true;
-  
+
   const opponent = color === 'white' ? 'black' : 'white';
-  
+
   const opponentPieces = [
     ...document.querySelectorAll(`#chessboard .chess-piece.${opponent}`)
   ].filter(piece => !piece.dataset.type.includes('King'));
-  
+
   // Bispos da mesma cor de casa não conseguem formar uma posição de mate entre si
   if (bishops.length) {
     return opponentPieces.some(piece =>
@@ -221,14 +221,14 @@ export function hasLegalMoves(color, canMovePiece) {
   const pieces = document.querySelectorAll(
     `.chess-piece.${color}`
   );
-  
+
   for (const piece of pieces) {
     const currentRow = Number(piece.dataset.row);
     const currentCol = Number(piece.dataset.col);
-    
+
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
-        
+
         if (row === currentRow && col === currentCol) {
           continue;
         }
@@ -239,14 +239,14 @@ export function hasLegalMoves(color, canMovePiece) {
         ) {
           continue;
         }
-        
+
         if (canMovePiece(piece, row, col)) {
           return true;
         }
       }
     }
   }
-  
+
   return false;
 }
 
@@ -262,50 +262,50 @@ export function isKingDestinationSafe(
   const startSquare = board.querySelector(
     `[data-row="${startRow}"][data-col="${startCol}"]`
   );
-  
+
   const endSquare = board.querySelector(
     `[data-row="${endRow}"][data-col="${endCol}"]`
   );
-  
+
   if (!startSquare || !endSquare) return false;
-  
+
   const king = startSquare.firstChild;
   const capturedPiece = endSquare.firstChild;
-  
+
   if (!king) return false;
-  
+
   if (capturedPiece && capturedPiece.classList.contains(color)) {
     return false;
   }
-  
+
   if (capturedPiece) {
     endSquare.removeChild(capturedPiece);
   }
-  
+
   endSquare.appendChild(king);
-  
+
   king.dataset.row = endRow;
   king.dataset.col = endCol;
-  
+
   const opponentColor =
     color === 'white' ? 'black' : 'white';
-  
+
   const safe = !isSquareAttacked(
     endRow,
     endCol,
     opponentColor,
     board
   );
-  
+
   startSquare.appendChild(king);
-  
+
   king.dataset.row = startRow;
   king.dataset.col = startCol;
-  
+
   if (capturedPiece) {
     endSquare.appendChild(capturedPiece);
   }
-  
+
   return safe;
 }
 
@@ -319,28 +319,28 @@ export function isMoveKingSafe(
 ) {
   const color = piece.classList.contains('white') ? 'white' : 'black';
   const opponentColor = color === 'white' ? 'black' : 'white';
-  
+
   const currentRow = Number(piece.dataset.row);
   const currentCol = Number(piece.dataset.col);
-  
+
   const currentSquare = board.querySelector(
     `[data-row="${currentRow}"][data-col="${currentCol}"]`
   );
-  
+
   const newSquare = board.querySelector(
     `[data-row="${newRow}"][data-col="${newCol}"]`
   );
-  
+
   if (!currentSquare || !newSquare) return false;
   if (currentSquare === newSquare) return false;
-  
+
   const capturedPiece = newSquare.querySelector(':scope > .chess-piece');
-  
+
   if (capturedPiece) {
     if (capturedPiece.classList.contains(color)) return false;
     if (capturedPiece.dataset.type.includes('King')) return false;
   }
-  
+
   // Verificar captura por En Passant
   const isEnPassant =
     piece.dataset.type === 'Pawn' &&
@@ -349,52 +349,52 @@ export function isMoveKingSafe(
     newCol === enPassantTarget.col &&
     Math.abs(newCol - currentCol) === 1 &&
     !capturedPiece;
-  
+
   let enPassantPawn = null;
   let enPassantSquare = null;
-  
+
   if (isEnPassant) {
     enPassantSquare = board.querySelector(
       `[data-row="${enPassantTarget.pawnRow}"][data-col="${enPassantTarget.pawnCol}"]`
     );
-    
+
     enPassantPawn = enPassantSquare?.querySelector(':scope > .chess-piece');
-    
+
     if (!enPassantPawn) return false;
   }
-  
+
   if (capturedPiece) capturedPiece.remove();
   if (enPassantPawn) enPassantPawn.remove();
-  
+
   newSquare.appendChild(piece);
   piece.dataset.row = newRow;
   piece.dataset.col = newCol;
-  
+
   const king = Array.from(
     board.querySelectorAll(`.chess-piece.${color}`)
   ).find(p => p.dataset.type.includes('King'));
-  
+
   let safe = false;
-  
+
   if (king) {
     const kingRow = Number(king.dataset.row);
     const kingCol = Number(king.dataset.col);
-    
+
     safe = !isSquareAttacked(kingRow, kingCol, opponentColor, board);
   }
-  
+
   currentSquare.appendChild(piece);
   piece.dataset.row = currentRow;
   piece.dataset.col = currentCol;
-  
+
   if (capturedPiece) {
     newSquare.appendChild(capturedPiece);
   }
-  
+
   if (enPassantPawn && enPassantSquare) {
     enPassantSquare.appendChild(enPassantPawn);
   }
-  
+
   return safe;
 }
 
@@ -407,35 +407,35 @@ export function isShortCastleValid(
   rookAlreadyMoved
 ) {
   const row = color === 'white' ? 7 : 0;
-  
+
   const opponentColor = color === 'white' ?
     'black' :
     'white';
-  
+
   const kingType = color === 'white' ?
     'King-W' :
     'King-B';
-  
+
   const rookType = color === 'white' ?
     'Rook-K-W' :
     'Rook-K-B';
-  
+
   const kingSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="4"]`
   );
-  
+
   const rookSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="7"]`
   );
-  
+
   const kingPiece = kingSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   const rookPiece = rookSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   if (
     !kingPiece ||
     !rookPiece ||
@@ -447,7 +447,7 @@ export function isShortCastleValid(
   ) {
     return false;
   }
-  
+
   // Verificar os direitos de roque
   if (
     kingMoved ||
@@ -469,7 +469,7 @@ export function isShortCastleValid(
       return false;
     }
   }
-  
+
   return true;
 }
 
@@ -483,11 +483,11 @@ export function isShortCastleMove(
 ) {
   const row = Number(piece.dataset.row);
   const col = Number(piece.dataset.col);
-  
+
   if (!piece.dataset.type.startsWith('King-')) return false;
-  
+
   const home = currentPlayer === 'white' ? 7 : 0;
-  
+
   return row === home &&
     col === 4 &&
     newRow === home &&
@@ -503,39 +503,39 @@ export function performShortCastle(
   playCastlingSound
 ) {
   const row = color === 'white' ? 7 : 0;
-  
+
   const kingSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="4"]`
   );
-  
+
   const rookDestination = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="5"]`
   );
-  
+
   const kingDestination = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="6"]`
   );
-  
+
   const rookSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="7"]`
   );
-  
+
   const kingPiece = kingSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   const rookPiece = rookSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   const kingType = color === 'white' ?
     'King-W' :
     'King-B';
-  
+
   const rookType = color === 'white' ?
     'Rook-K-W' :
     'Rook-K-B';
-  
+
   if (!kingDestination ||
     kingDestination.querySelector(':scope > .chess-piece') ||
     !kingPiece ||
@@ -549,28 +549,27 @@ export function performShortCastle(
   ) {
     return false;
   }
-  
+
   const kingMoved = movePiece(kingPiece, row, 6, true);
-  
+
   if (kingMoved !== true) {
     return false;
   }
-  
+
   rookDestination.appendChild(rookPiece);
-  
+
   rookPiece.dataset.row = row;
   rookPiece.dataset.col = 5;
-  
+
   const opponentColor = color === 'white' ? 'black' : 'white';
   const causesCheck = isCheck(opponentColor);
-  
+
   playCastlingSound(() => {
     if (causesCheck) {
       playCheckSound();
     }
   });
-  
-  
+
   return true;
 }
 
@@ -583,35 +582,35 @@ export function isLongCastleValid(
   rookAlreadyMoved
 ) {
   const row = color === 'white' ? 7 : 0;
-  
+
   const opponentColor = color === 'white' ?
     'black' :
     'white';
-  
+
   const kingType = color === 'white' ?
     'King-W' :
     'King-B';
-  
+
   const rookType = color === 'white' ?
     'Rook-Q-W' :
     'Rook-Q-B';
-  
+
   const kingSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="4"]`
   );
-  
+
   const rookSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="0"]`
   );
-  
+
   const kingPiece = kingSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   const rookPiece = rookSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   if (
     !kingPiece ||
     !rookPiece ||
@@ -623,7 +622,7 @@ export function isLongCastleValid(
   ) {
     return false;
   }
-  
+
   // Verificar os direitos de roque
   if (
     kingMoved ||
@@ -633,7 +632,7 @@ export function isLongCastleValid(
   ) {
     return false;
   }
-  
+
   for (const col of [1, 2, 3]) {
     if (isOccupiedSquare(row, col)) {
       return false;
@@ -645,7 +644,7 @@ export function isLongCastleValid(
       return false;
     }
   }
-  
+
   return true;
 }
 
@@ -659,11 +658,11 @@ export function isLongCastleMove(
 ) {
   const row = Number(piece.dataset.row);
   const col = Number(piece.dataset.col);
-  
+
   if (!piece.dataset.type.startsWith('King-')) return false;
-  
+
   const home = currentPlayer === 'white' ? 7 : 0;
-  
+
   return row === home &&
     col === 4 &&
     newRow === home &&
@@ -679,35 +678,35 @@ export function performLongCastle(
   playCastlingSound
 ) {
   const row = color === 'white' ? 7 : 0;
-  
+
   const kingSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="4"]`
   );
-  
+
   const rookSquare = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="0"]`
   );
-  
+
   const rookDestination = document.querySelector(
     `#chessboard [data-row="${row}"][data-col="3"]`
   );
-  
+
   const kingPiece = kingSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   const rookPiece = rookSquare?.querySelector(
     ':scope > .chess-piece'
   );
-  
+
   const kingType = color === 'white' ?
     'King-W' :
     'King-B';
-  
+
   const rookType = color === 'white' ?
     'Rook-Q-W' :
     'Rook-Q-B';
-  
+
   if (
     !kingPiece ||
     !rookPiece ||
@@ -720,28 +719,27 @@ export function performLongCastle(
   ) {
     return false;
   }
-  
+
   const kingMoved = movePiece(kingPiece, row, 2, true);
-  
+
   if (kingMoved !== true) {
     return false;
   }
-  
+
   rookDestination.appendChild(rookPiece);
-  
+
   rookPiece.dataset.row = row;
   rookPiece.dataset.col = 3;
-  
+
   const opponentColor = color === 'white' ? 'black' : 'white';
   const causesCheck = isCheck(opponentColor);
-  
+
   playCastlingSound(() => {
     if (causesCheck) {
       playCheckSound();
     }
   });
-  
-  
+
   return true;
 }
 
@@ -757,19 +755,19 @@ export function createClassicCastlingController({
     const rights = getCastlingRights(color);
     return isShortCastleValid(color, kingMoved, rookMoved, rights.kingMoved, rights.shortRookMoved);
   };
-  
+
   const isLongCastleValidForGame = (color, kingMoved, rookMoved) => {
     const rights = getCastlingRights(color);
     return isLongCastleValid(color, kingMoved, rookMoved, rights.kingMoved, rights.longRookMoved);
   };
-  
+
   const execute = (perform, side, king, color) => {
     const successful = perform(king, color, movePiece, playCastlingSound);
     if (successful !== true) return false;
     markRookMoved(color, side);
     return true;
   };
-  
+
   return {
     isShortCastleValid: isShortCastleValidForGame,
     isLongCastleValid: isLongCastleValidForGame,
@@ -795,9 +793,9 @@ export function createGameMoveValidator({
   return function canMovePiece(piece, newRow, newCol, explicitCastle = false) {
     const currentRow = Number(piece.dataset.row);
     const currentCol = Number(piece.dataset.col);
-    
+
     if (explicitCastle && getChess960CastlePlan(piece, newRow, newCol)) return true;
-    
+
     const pieceType = piece.dataset.type;
     const color = piece.classList.contains('white') ? 'white' : 'black';
     const isKing = pieceType === 'King-W' || pieceType === 'King-B';
@@ -805,27 +803,27 @@ export function createGameMoveValidator({
       isKing && currentRow === newRow && Math.abs(newCol - currentCol) === 2;
     // Valida o roque separadamente dos movimentos comuns
     if (isCastlingAttempt && getChessVariant() === 'chess960') return false;
-    
+
     if (isCastlingAttempt) {
       const initialRow = color === 'white' ? 7 : 0;
-      
+
       if (currentRow !== initialRow || currentCol !== 4) return false;
-      
+
       if (newCol === 6) {
         return isShortCastleValid(color, false, false);
       }
-      
+
       if (newCol === 2) {
         return isLongCastleValid(color, false, false);
       }
-      
+
       return false;
     }
-    
+
     if (!validatePieceMove(piece, newRow, newCol, getEnPassantTarget())) {
       return false;
     }
-    
+
     return isMoveKingSafe(piece, newRow, newCol);
   };
 }

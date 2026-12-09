@@ -214,21 +214,21 @@ export function getNearestHistoryMove(moveHistoryList) {
   const moves = moveHistoryList.querySelectorAll(
     '.history-move[data-move-index]'
   );
-  
+
   const center =
     moveHistoryList.getBoundingClientRect().left +
     moveHistoryList.clientWidth / 2;
-  
+
   let nearestIndex = -1;
   let nearestDistance = Infinity;
-  
+
   for (const move of moves) {
     const rect = move.getBoundingClientRect();
-    
+
     const distance = Math.abs(
       rect.left + rect.width / 2 - center
     );
-    
+
     if (distance < nearestDistance) {
       nearestDistance = distance;
       nearestIndex = Number(move.dataset.moveIndex);

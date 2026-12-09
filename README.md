@@ -16,21 +16,30 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 - Estatísticas, partidas arquivadas e retomada de partidas salvas
 - Importação de FEN por texto e PGN por arquivo ou texto, com replay e análise, sem contabilizar as partidas importadas nas estatísticas de resultados. Os relógios das partidas importadas exibem `--:--`
 - Análise de lances, precisão, barra de avaliação e sugestões da Engine
-- Animações e feedback visual dos movimentos 
+- Animações e feedback visual dos movimentos
 
 ## Segurança e estabilidade do PvP Online
 
 A v1.1.1 — Stability Update mantém a validação independente de lances e o relógio autoritativo, acrescentando recuperação não destrutiva de rejeições, reconciliação de publicações incertas, compactação de estados e proteção contra callbacks obsoletos. O relógio permanece parado até o primeiro contato das brancas; após o início, a desconexão não pausa o tempo autoritativo.
 
-As regras candidatas do Firebase incluem fechamento estrutural e validação de tipos dos registros de partida, do estado e do histórico online. A auditoria diferencial no Firebase Emulator e a auditoria de navegador obtiveram 175/175 resultados consolidados na execução #34 (130 integrados e 45 de navegador), considerando os conjuntos comparativos de regras. A suíte local estendida também foi concluída, conforme o registro dos testes no Termux.
+As regras da Fase 2B do Firebase ampliam a validação estrutural de registros de partida, estados e históricos online, sem substituir a validação independente de lances no cliente.
 
-Quatro aprovações excepcionais do navegador dependem de um experimento controlado; a recuperação em condições convencionais permanece inconclusiva nesses subexperimentos. A validação estrutural não substitui a validação autoritativa de lances no servidor (residual R1). Consulte o [changelog](CHANGELOG.md) e a [documentação dos testes e auditorias](modules/README.md).
+A execução de referência #34 obteve 175/175 resultados consolidados (130 integrados e 45 de navegador). A revisão independente não encontrou divergências no escopo revisado, e a revalidação integrada no Termux obteve 42/42. Em 09/12/2026, os logs pós-implantação apresentados pelo operador registraram 9/9 escritas indevidas rejeitadas; o funcionamento em produção foi confirmado pelo operador.
 
-**Status do candidato:** revisão final e implantação das novas regras ainda pendentes. Os resultados do Emulator não demonstram que as regras candidatas já estejam ativas em produção.
+A aprovação é limitada aos cenários exercitados. O residual R1, as limitações dos experimentos de reconexão, a ausência de verificação independente do hash remoto e a limpeza adiada dos dados legados estão documentados em [modules/README.md](modules/README.md) e no [CHANGELOG](CHANGELOG.md).
 
 ## Testes
 
 Execute `npm run test:quick` para verificações rápidas ou `npm test` para a suíte local completa. Consulte [modules/README.md](modules/README.md) para os comandos e limites de cobertura.
+
+## Organização do projeto
+
+- `src/script/`: módulos da aplicação, separados por responsabilidade.
+- `src/style/`: estilos da interface.
+- `assets/`: peças, sons, aberturas e Stockfish.
+- `modules/`: testes, auditorias e scripts auxiliares.
+- `.github/workflows/`: auditoria automatizada.
+- `database.rules.json`: regras de referência do Firebase, sincronizadas com a cópia do Emulator.
 
 ## Tecnologias e créditos
 

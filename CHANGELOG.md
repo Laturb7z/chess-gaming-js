@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.1.1 — Stability Update (candidata à release) — 2026-12-08
+## v1.1.1 — Stability Update — 2026-12-09
 
 ### Estabilidade do PvP Online
 
@@ -22,13 +22,17 @@
 - Quatro resultados excepcionais do navegador usam `controlled-fresh-handshake`; subexperimentos convencionais permanecem inconclusivos. Reexecução verde informada pelo operador, sem inspeção individual dos respectivos artifacts.
 - Suíte rápida aprovada; suíte estendida concluída com mensagem de sucesso no Termux, segundo registro do operador (código de saída original não preservado). Foram registrados 12/12 posições perft, 420 partidas simuladas e 96.945 sucessores legítimos aceitos, sem rejeições indevidas nessa bateria.
 - Ferramentas públicas de depuração removidas; coleta controlada de eventos durante a auditoria, sem depender de botões ou área de transferência.
+- Revisão final de organização: padronização de comentários e espaçamento em módulos próprios; remoção da telemetria de desempenho da análise arquivada, preservando o fluxo de análise, o cache e os avisos de erro.
+- Os cinco módulos cobertos pelo fingerprint e as regras da Fase 2B permanecem idênticos à revisão independente.
 
 ### Limitações e publicação
 
 - Residual R1 permanece conhecido: as regras do Firebase não constituem um motor de xadrez autoritativo no servidor. A aprovação é limitada aos cenários exercitados e não garante ausência de falhas.
 - A recuperação de dados legados foi demonstrada em fixtures sintéticas; não representa inventário ou migração de produção.
-- Revisão independente final, implantação das regras candidatas e publicação da release ainda pendentes.
-
+- Revisão independente final concluída sem divergências no escopo revisado; suíte rápida e estendida reproduzidas com código de saída 0 em ambiente independente.
+- Revalidação integrada no Termux: 42/42 resultados aprovados. Validação funcional no Emulator e em produção confirmada pelo operador.
+- Pós-implantação em 09/12/2026: 9/9 escritas indevidas rejeitadas nos registros fornecidos pelo operador; o teste independente de outcome também foi rejeitado (cenário repetido). O hash das regras efetivamente ativas não foi verificado de forma independente.
+- Limpeza dos dados legados adiada por decisão do administrador; salas antigas podem apresentar rejeições de escrita. A compatibilidade integral dos dados reais não foi comprovada no Emulator.
 
 ## v1.1.0 — 2026-12-01
 

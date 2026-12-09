@@ -45,34 +45,34 @@ export function createGameMenu({ onStart, clearSavedGame }) {
     ['ai-show-assistance', 'assistance'],
     ['ai-show-arrows', 'arrows']
   ].map(([id, key]) => [document.getElementById(id), `chess-gaming-js:${key}:v1`]);
-  
+
   for (const [input, key] of preferences) {
     try { input.checked = localStorage.getItem(key) === 'true'; } catch {}
   }
-  
+
   // Mostra somente as configurações do modo selecionado
   function updateModeVisibility() {
     const mode = form.querySelector('input[name="game-mode"]:checked')?.value;
     const online = mode === 'online';
     onlineLobby.hidden = !online;
     const nicknameLabel = onlineLobby.querySelector('label[for="online-player-name"]');
-    
+
     for (const { section, anchor } of sharedSections) {
       const target = section.id === 'time-section' ?
         onlineTimeSettings :
         onlineSettings;
-      
+
       if (online) {
         target.append(section);
       } else {
         anchor.after(section);
       }
     }
-    
+
     if (online) {
       nicknameLabel.before(premoveSetting);
     }
-    
+
     premoveSetting.hidden = mode !== 'online' && mode !== 'computer';
     document.getElementById('evaluation-section').hidden = mode !== 'computer';
     document.getElementById('assistance-setting').hidden = mode !== 'computer';
@@ -80,7 +80,7 @@ export function createGameMenu({ onStart, clearSavedGame }) {
     if (colorSection) colorSection.hidden = online;
     if (startButton) startButton.hidden = online;
   }
-  
+
   // Atualiza os controles avançados do Stockfish
   function refreshAdvancedSettings() {
     document.getElementById('ai-move-time-value').textContent =
@@ -88,7 +88,7 @@ export function createGameMenu({ onStart, clearSavedGame }) {
     document.getElementById('ai-elo-value').textContent = eloInput.value;
     eloControls.hidden = !limitEloInput.checked;
   }
-  
+
   // Exibe a posição inicial escolhida para o Chess960
   function updatePositionPreview() {
     const value = Number(positionInput.value);
@@ -99,12 +99,12 @@ export function createGameMenu({ onStart, clearSavedGame }) {
     const symbols = { King: 'R', Queen: 'D', Bishop: 'B', Knight: 'C', 'Rook-Q': 'T', 'Rook-K': 'T' };
     positionPreview.textContent = `Posição ${value}: ${getChess960Position(value).map(piece => symbols[piece]).join(' ')}`;
   }
-  
+
   // Mostra as opções de posição apenas na variante Chess960
   function updateChess960Visibility() {
     chess960Config.hidden = form.querySelector('input[name="chess-variant"]:checked')?.value !== 'chess960';
   }
-  
+
   // Reúne as escolhas do menu para iniciar uma partida
   function getSettings() {
     const data = new FormData(form);
@@ -113,7 +113,7 @@ export function createGameMenu({ onStart, clearSavedGame }) {
       Math.random() < 0.5 ? 'white' : 'black' :
       selectedColor;
     const selectedTime = form.querySelector('input[name="game-time"]:checked');
-    
+
     return {
       mode: data.get('game-mode'),
       premoveEnabled: premoveInput.checked,
@@ -132,19 +132,19 @@ export function createGameMenu({ onStart, clearSavedGame }) {
       incrementTime: Number(selectedTime?.dataset.increment ?? 0)
     };
   }
-  
+
   // Exibe o menu principal
   function showMenu() {
     menu.hidden = false;
     gameLayout.hidden = true;
   }
-  
+
   // Exibe o tabuleiro da partida
   function showGame() {
     menu.hidden = true;
     gameLayout.hidden = false;
   }
-  
+
   // Valida as escolhas antes de iniciar a partida
   function handleSubmit(event) {
     event.preventDefault();
@@ -161,7 +161,7 @@ export function createGameMenu({ onStart, clearSavedGame }) {
     onStart(settings);
     showGame();
   }
-  
+
   // Registra os eventos do menu em um único lugar
   function setupEventListeners() {
     for (const [input, key] of preferences) {
@@ -191,7 +191,7 @@ export function createGameMenu({ onStart, clearSavedGame }) {
     variantInputs.forEach(input => input.addEventListener('change', updateChess960Visibility));
     form.addEventListener('submit', handleSubmit);
   }
-  
+
   setupStatsUI({ clearSavedGame });
   setupEventListeners();
   refreshAdvancedSettings();
@@ -199,7 +199,7 @@ export function createGameMenu({ onStart, clearSavedGame }) {
   updateModeVisibility();
   updateChess960Visibility();
   showMenu();
-  
+
   return { showMenu, showGame };
 }
 
@@ -214,26 +214,26 @@ export function updateFinishedOnlineActionsUI({
 }) {
   const onlineRematch =
     gameMode === 'online' && !reviewingArchivedGame;
-  
+
   const offlineRematch =
     (gameMode === 'computer' || gameMode === 'pvp') &&
     !reviewingArchivedGame;
-  
+
   const showRematch = onlineRematch || offlineRematch;
-  
+
   restartGameLabel.textContent =
     showRematch ? 'Revanche' : 'Voltar ao menu';
-  
+
   restartGameIcon.className = showRematch ?
     'fa-solid fa-rotate' :
     'fa-solid fa-house';
-  
+
   restartGameBtn.classList.toggle(
     'offline-return-menu',
     !showRematch
   );
-  
+
   restartGameBtn.hidden = reviewingArchivedGame;
-  
+
   onlineReturnMenuBtn.hidden = false;
 }
