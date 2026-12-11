@@ -234,10 +234,11 @@ export async function runScenarios({pair,record,adminInvalidState}){
   for(const [i,side] of sides.entries()){
    stage=`D5-${side}-adapter`;await until(async()=>{const x=await inspect(i);return x.adapter?.deliveries===2;});
    assert.equal(evidence.clients[i].adapter.attempts,2);assert.equal(evidence.clients[i].adapter.sameSnapshot,true);assert.equal(evidence.clients[i].adapter.callbackError,null);
-   stage=`D5-${side}-outcome`;await until(async()=> (await inspect(i)).outcomes.length>=2);
+   // Duas entregas do SDK podem ser agrupadas em uma única confirmação REST.
+   stage=`D5-${side}-outcome`;await until(async()=> (await inspect(i)).outcomes.length>=1);
   }
   stage='D5-storage';const archives=await Promise.all(pages.map(p=>until(async()=>{const s=await storage(p);return s.records.length===1&&s.records[0]?s:null;})));for(const s of archives){assert.equal(s.registered.length,1);assert.deepEqual(s.stats.pvp,{played:1,whiteWins:0,blackWins:1,draws:0});assert.deepEqual(s.records[0].finalState.moveHistory.map(m=>m.san),['e4']);assert.equal(s.records[0].result,'0-1');}
-  await sleep(1200);for(const [i,p] of pages.entries())assert.deepEqual(await storage(p),archives[i]);assert.deepEqual((await q.read()).match,terminal.match);return {...evidence,sameSnapshotDeliveredTwice:true,archives:archives.map(s=>s.records.length),statsStable:true};
+  await sleep(1200);for(const [i,p] of pages.entries()){const row=await inspect(i);assert.equal(row.adapter.deliveries,2);assert(row.outcomes.length>=1);assert.deepEqual(await storage(p),archives[i]);}assert.deepEqual((await q.read()).match,terminal.match);assert.deepEqual((await q.read()).outcome,terminal.outcome);return {...evidence,sameSnapshotDeliveredTwice:true,archives:archives.map(s=>s.records.length),statsStable:true};
  }catch(error){
   for(const [i,p] of [q.a,q.b].entries()){
    const row=evidence.clients?.[i];if(!row)continue;

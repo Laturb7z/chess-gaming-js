@@ -179,6 +179,17 @@ test('gate não entrega terminal provisório, entrega somente o snapshot confirm
   assert.deepEqual(h.applied, [remote]); assert.equal(h.phases.at(-1), 'idle');
 });
 
+test('gate agrupa entregas duplicadas durante confirmação e aplica somente o resultado confirmado', async () => {
+  const pending = deferred(), expected = room();
+  let calls = 0;
+  const h = harness(async () => ++calls === 1 ? pending.promise : expected);
+  h.gate.observe(expected); h.gate.observe(expected);
+  assert.equal(calls, 1); assert.deepEqual(h.applied, []);
+  pending.resolve(expected); await tick();
+  assert.equal(calls, 2); assert.deepEqual(h.applied, [expected]);
+  assert.deepEqual(h.diverged, []); assert.equal(h.phases.at(-1), 'idle');
+});
+
 // Um estado não-terminal da mesma rodada só atualiza o tabuleiro; não cancela a confirmação do candidato terminal pendente.
 test('gate preserva a confirmação pendente mesmo com estado não-terminal da mesma rodada entre o candidato e a resposta', async () => {
   const pending = deferred(); const h = harness(() => pending.promise);

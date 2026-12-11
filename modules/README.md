@@ -57,7 +57,7 @@ O preflight não substitui a execução integrada. O harness Node e a auditoria 
 
 A auditoria de navegador usa Chromium, Playwright, SDK Firebase e dois contextos independentes com emuladores locais. O workflow instala as dependências com `npm ci`, verifica o fingerprint e executa os testes em uma rede Linux isolada, restrita ao loopback.
 
-O workflow manual [browser/audit test](../.github/workflows/browser-audit.yml) usa a branch `audit/browser-master`. Após a validação, as atualizações são integradas à `main`. Para usar `workflow_dispatch`, o workflow precisa existir na branch padrão.
+O workflow manual [browser/audit test](../.github/workflows/browser-audit-test.yml) usa a branch `audit/browser-master`. Após a validação, as atualizações são integradas à `main`. Para usar `workflow_dispatch`, o workflow precisa existir na branch padrão.
 
 | Job | Finalidade | Artifact |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ As letras identificam os grupos de testes e os números identificam os casos. `p
 | `C6-rematch` | Revanche com nova rodada e preservação do arquivo anterior |
 | `C6-stale-round` | Snapshot de rodada anterior não produz efeitos |
 | `C6-stale-room` | Callback de sala anterior não produz efeitos |
-| `C6-stale-publication` | Resposta obsoleta de leitura de reconciliação não afeta a nova sala |
+| `C6-stale-publication` | Resposta obsoleta de leitura de reconciliação não afeta a nova sala após transição de contexto controlada |
 
 ### D — resultados, exportação, convergência e idempotência no navegador
 
@@ -182,7 +182,7 @@ As letras identificam os grupos de testes e os números identificam os casos. `p
 | `D4-abandon` | Abandono após início da partida |
 | `D4-abort` | Aborto sem partida contabilizada |
 | `D4-insufficient-timeout` | Empate por tempo quando o adversário não pode dar mate |
-| `D5-duplicate-delivery` | Entrega duplicada de resultado não duplica estatísticas nem arquivo |
+| `D5-duplicate-delivery` | Duas entregas do mesmo snapshot, confirmação REST e registro único de estatísticas e arquivo |
 
 ### B3 — controle complementar no navegador
 

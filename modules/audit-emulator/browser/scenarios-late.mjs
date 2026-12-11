@@ -65,13 +65,20 @@ export async function runLateScenarios(h){
   e.stage='opponent-terminal';await resign(q.a);
   await until(async()=> (await q.read()).outcome?.type==='resign');
   await q.a.locator('#checkmate-overlay').waitFor({state:'visible',timeout:20000});
-  // Sai pela interface enquanto a leitura de b está retida.
+  e.stage='terminal-retained';await until(async()=> (await diagnostics(q.b)).slice(x.mark).some(v=>v.event==='receive-outcome'&&v.outcome?.type==='resign'&&v.outcome.loser==='white'));
+  assert.equal((await storage(q.b)).stats.pvp.played,0);
+  assert.equal(await q.b.locator('#checkmate-overlay').isVisible(),false);
   e.stage='opponent-leaves';await q.a.locator('#online-return-menu-btn').click();
   await q.a.locator('#game-menu').waitFor({state:'visible',timeout:20000});
-  const exit=q.b.locator('#opponent-exited-return');
-  if(!await until(async()=>await exit.isVisible(),8000).catch(()=>false))return {status:'INCONCLUSIVE',reason:'saída voluntária não produziu a transição de geração enquanto leitura retida',evidence:{readHeld:true}};
-  assert((await shim(q.b,'auditReadStatus')).arrived);
-  e.stage='leave-and-create';await exit.click();await q.b.locator('#game-menu').waitFor({state:'visible',timeout:20000});
+  const held=await shim(q.b,'auditReadStatus');assert(held?.arrived&&!held.released);assert.equal(held.ply,x.initial.match.ply);
+  assert.equal(await q.b.locator('#opponent-exited-return').isVisible(),false);
+  assert.equal(await q.b.locator('#checkmate-overlay').isVisible(),false);
+  assert.equal((await storage(q.b)).stats.pvp.played,0);
+  // Exercita o ciclo de vida controlado sem exigir um botão visível durante a reconciliação.
+  e.stage='controlled-leave-and-create';assert.equal(process.env.BROWSER_AUDIT_ISOLATED,'1');
+  e.contextTransition='controlled-lifecycle';e.readHeldBeforeLeave=true;
+  await q.b.locator('#leave-online-room').evaluate(button=>{if(button.disabled)throw Error('controle de saída indisponível');button.click();});
+  await q.b.locator('#game-menu').waitFor({state:'visible',timeout:20000});
   await q.b.locator('input[name="game-mode"][value="online"]').check();await q.b.locator('input[name="online-color"][value="white"]').check();await q.b.locator('#create-online-room').click();
   const code=await until(async()=>{const v=await q.b.locator('#online-room-code').inputValue();return /^[A-Z0-9]{6}$/.test(v)&&v!==q.code?v:null;});
   await q.a.locator('input[name="game-mode"][value="online"]').check();await q.a.locator('#online-room-code').fill(code);await q.a.locator('#join-online-room').click();
@@ -79,12 +86,12 @@ export async function runLateScenarios(h){
   await until(async()=> (await readNew()).match?.ply===0);await sameHistory(q,[]);
   await move(q.b,'d2','d4');await until(async()=> (await readNew()).match?.ply===1);await sameHistory(q,['d4']);
   const state=await readNew(),before=await board(q.b),archive=await storage(q.b),mark=(await diagnostics(q.b)).length;
-  e.stage='deliver-obsolete-read';await shim(q.b,'auditReleaseRead');
+  e.stage='deliver-obsolete-read';const stillHeld=await shim(q.b,'auditReadStatus');assert(stillHeld?.arrived&&!stillHeld.released);assert.equal(stillHeld.ply,x.initial.match.ply);await shim(q.b,'auditReleaseRead');
   const completed=await until(async()=> (await diagnostics(q.b)).slice(mark).find(v=>v.event==='reconciliation-read'),10000).catch(()=>null);
   if(!completed)return {status:'INCONCLUSIVE',reason:'leitura liberada, conclusão da reconciliação antiga não observada',evidence:{newRoomDistinct:true,readReleased:true}};
   await sleep(1000);const events=(await diagnostics(q.b)).slice(mark);
   e.afterDelivery={freshPly:completed.freshPly,boardPreserved:JSON.stringify(await board(q.b))===JSON.stringify(before),history:await history(q.b),remotePreserved:JSON.stringify((await readNew()).match)===JSON.stringify(state.match),archivePreserved:JSON.stringify(await storage(q.b))===JSON.stringify(archive),oldUiEvents:events.filter(v=>['reconciliation-recovered-ui','reconciliation-blocked-ui','invalidate-match'].includes(v.event)).map(v=>v.event)};
-  assert.equal(completed.freshPly,x.initial.match.ply);assert(e.afterDelivery.boardPreserved);assert.deepEqual(e.afterDelivery.history,['d4']);assert(e.afterDelivery.remotePreserved);assert(e.afterDelivery.archivePreserved);assert.deepEqual(e.afterDelivery.oldUiEvents,[]);
+  assert.equal(completed.ok,true);assert.equal(completed.freshRound,x.initial.round??0);assert.equal(completed.freshPly,x.initial.match.ply);assert(e.afterDelivery.boardPreserved);assert.deepEqual(e.afterDelivery.history,['d4']);assert(e.afterDelivery.remotePreserved);assert(e.afterDelivery.archivePreserved);assert.deepEqual(e.afterDelivery.oldUiEvents,[]);
   e.stage='continue-new-room';await move(q.a,'d7','d5');await until(async()=> (await readNew()).match?.ply===2);await sameHistory(q,['d4','d5']);assert.deepEqual(await board(q.a),await board(q.b));
   return {evidence:{newRoomDistinct:true,obsoleteReconciliationRead:true,continuedPly:2}};
  });
