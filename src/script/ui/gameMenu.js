@@ -210,10 +210,11 @@ export function updateFinishedOnlineActionsUI({
   restartGameLabel,
   restartGameIcon,
   restartGameBtn,
-  onlineReturnMenuBtn
+  onlineReturnMenuBtn,
+  allowOnlineRematch = true
 }) {
   const onlineRematch =
-    gameMode === 'online' && !reviewingArchivedGame;
+    gameMode === 'online' && !reviewingArchivedGame && allowOnlineRematch;
 
   const offlineRematch =
     (gameMode === 'computer' || gameMode === 'pvp') &&
@@ -233,7 +234,7 @@ export function updateFinishedOnlineActionsUI({
     !showRematch
   );
 
-  restartGameBtn.hidden = reviewingArchivedGame;
+  restartGameBtn.hidden = reviewingArchivedGame || (gameMode === 'online' && !allowOnlineRematch);
 
   onlineReturnMenuBtn.hidden = false;
 }

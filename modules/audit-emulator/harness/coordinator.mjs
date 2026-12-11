@@ -50,16 +50,14 @@ async function main() {
   // P08: criação real de sala e identidades distintas.
   const results = [];
   let aborted = false;
-  // Original mantém A/B/C; Fase 1 acrescenta D/E. Fase 2A e candidato
-  // também exercitam F1-F10. Só o candidato testa a remediação F11/F12.
+  // Original: A/B/C; Fase 1: D/E adicionais; Fase 2A e candidato: F1–F10; só o candidato: F11/F12.
   const mode = auditRulesMode();
   const scenarios = [...groupAScenarios, ...groupBScenarios, ...groupCScenarios, ...(mode === 'original' ? [] : [...groupDScenarios, ...groupEScenarios]), ...(['phase2a','corrected'].includes(mode) ? groupFScenarios : []), ...(mode === 'corrected' ? legacyPhase2Scenarios : [])];
   const env = { AUDIT_EMULATOR: '1', NODE_OPTIONS: '' };
   // extraEnv permite orçamento curto no A3.2 sem alterar o padrão dos demais cenários.
   const spawnPair = (extraEnv = {}) => startSupervisor(['white','black'].map(id => ({id, command:process.execPath,args:['--import',REGISTER_LOADER,CLIENT,id],env:{...env,...extraEnv}})));
   const { setup } = await import('./scenarios/common.mjs');
-  // Carrega explicitamente as regras no namespace local de auditoria.
-  // Cada modo possui identidade SHA-256 própria e não intercambiável.
+  // Carrega as regras no namespace local, preservando o SHA-256 de cada modo.
   const rulesOverride = process.env.AUDIT_RULES_FILE;
   const rules = rulesOverride
     ? readFileSync(rulesOverride, 'utf8')

@@ -43,8 +43,7 @@ export async function setup(ctx){const created=await call(ctx,'white',{type:'cre
   return room;
 }
 export async function publish(ctx,side,state,round=0){return call(ctx,side,{type:'publish',state,round,origin:'integrated-audit'});}
-// Uma confirmação de transação não implica entrega imediata ao outro cliente.
-// Espera somente leituras/listeners reais, sem repetir nenhuma escrita.
+// Aguarda entrega real da atualização, sem repetir a escrita.
 export async function waitConfirmed(ctx,state,{round=0,anchor='positive',timeoutMs=5000}={}){
  const ply=state.moveHistory.length, deadline=Date.now()+timeoutMs;
  let evidence;

@@ -1,11 +1,11 @@
 # Code Made By Laturb7z (Vitor Almeida)
 
-name: Browser audit — Phase 1
+name: browser/audit test
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  audit_preflight:
+  audit_preflight_browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -68,9 +68,8 @@ jobs:
           path: modules/audit-emulator/browser/artifacts/
           if-no-files-found: warn
 
-  # Regressão histórica + diferencial Fase 2B em quatro emuladores descartáveis.
-  # O nome e caminho do workflow continuam os mesmos da branch de auditoria.
-  audit_integrated_differential:
+  # Regressão histórica e diferencial em quatro emuladores descartáveis.
+  audit_preflight_integrated:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -184,6 +183,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: audit-integrated-differential
+          name: integrated-audit-test
           path: modules/audit-emulator/artifacts/
           if-no-files-found: warn

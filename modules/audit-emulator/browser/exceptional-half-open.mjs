@@ -43,9 +43,7 @@ export function freshTransport(wire,disconnected,restored,events){
  return {mode:'fresh-independent-session',id:route.id,generation:restored.connectionGeneration};
 }
 
-// Um encerramento pelo onDisconnect pode tornar a janela de avanço impossível.
-// O ramo interrupted/abandon do lobby chama onOutcome antes de receive-outcome.
-// Nesse ramo, a UI e o arquivo confirmado são evidências independentes do log.
+// A UI e o arquivo confirmado são evidências independentes quando o onDisconnect encerra a sala.
 export function confirmedAbandonArchive(stored, whiteHistory) {
  const record=stored?.records?.[0],stats=stored?.stats?.pvp;
  return Boolean(stored?.registered?.length===1&&stored.records?.length===1&&
@@ -162,8 +160,7 @@ export async function runHalfOpen(h,{freshHandshake=false}={}){
    e.advanceObservation={remote:{status:remote.status,round:remote.round,ply:remote.match?.ply,turn:remote.match?.turn,outcome:remote.outcome??null,departureKind:remote.departureKind??null,terminal:remote.terminal??null,rejoinable:remote.rejoinable??null,interruptedBy:remote.interruptedBy??null,matchPreserved:isDeepStrictEqual(remote.match,advanceBase.match)},whiteUI,whiteEvents:whiteEvents.slice(-25),blackUI:await inspectPage(b),blackEvents:(await events()).slice(-25),whiteHistory,blackHistory:await history(b),whiteArchive:whiteArchive?{registered:whiteArchive.registered.length,records:whiteArchive.records.length,stats:whiteArchive.stats.pvp,results:whiteArchive.records.filter(Boolean).map(r=>({result:r.result,termination:r.finalState?.gameTermination,san:r.finalState?.moveHistory?.map(m=>m.san)})),confirmed:archiveConfirmed}:null};
    return !freshHandshake&&lostAdvanceWindow({previous:advanceBase,remote,whiteEvents,whiteUI,oldClose:wire.upstreamClose,advanceStartedAt,roomCode:code,whiteArchive,whiteHistory});
   };
-  // A leitura anterior ao handshake não garante que o onDisconnect antigo
-  // ainda não vai encerrar a sala. Registra a condição antes de clicar.
+  // Registra a condição anterior ao clique, sem pressupor o fim do onDisconnect antigo.
   const lostBeforeAdvance=await captureAdvance();e.advanceBefore=e.advanceObservation;
   if(lostBeforeAdvance){e.windowLost='confirmed-abandon-before-advance';return finish();}
   try{await move(a,'g1','f3');}catch(error){

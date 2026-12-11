@@ -8,7 +8,7 @@ import { firebaseConfig } from './firebaseConfig.js';
 import { decideReconciliation } from './onlineReconciliation.js';
 
 // Identifica módulos de builds diferentes; não autentica clientes.
-export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
+export const BUILD_FINGERPRINT = 'c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
@@ -60,6 +60,172 @@ export function instrumentLog(event, data) {
   } catch {
     // Instrumentação não deve interromper a partida.
   }
+}
+
+// Identifica resultados terminais sem confiar no cache do SDK.
+export function terminalRoomKey(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const outcome = data.outcome;
+  const state = data.match?.state;
+  if (!outcome && state?.gameOver !== true) return null;
+  const round = data.round ?? 0;
+  const ply = data.match?.ply ?? null;
+  if (!Number.isSafeInteger(round) || round < 0 ||
+      (data.match && (!Number.isSafeInteger(ply) || ply < 0 || (data.match.round ?? 0) !== round))) return null;
+  const white = data.players?.white;
+  const black = data.players?.black;
+  const isIdentity = value => typeof value === 'string' && value.length > 0;
+  if (!isIdentity(white?.uid) || !isIdentity(black?.uid) || white.uid === black.uid ||
+      !isIdentity(white?.sessionId) || !isIdentity(black?.sessionId)) return null;
+  if (outcome) {
+    if (typeof outcome !== 'object' || Array.isArray(outcome)) return null;
+    const keys = Object.keys(outcome);
+    if (outcome.type === 'draw' ? keys.length !== 1 :
+        !['resign', 'timeout', 'abort', 'abandon'].includes(outcome.type) || keys.length !== 2 ||
+        !['white', 'black'].includes(outcome.loser)) return null;
+    if (!data.match && ['timeout', 'abandon'].includes(outcome.type)) return null;
+  }
+  if (state?.gameOver === true && !['1-0', '0-1', '1/2-1/2'].includes(state.gameResult)) return null;
+  return JSON.stringify([data.createdAt ?? null, round, ply, white.uid, white.sessionId, black.uid, black.sessionId,
+    outcome?.type ?? null, outcome?.loser ?? null, state?.gameOver === true, state?.gameResult ?? null,
+    data.status ?? null, data.departureKind ?? null, data.interruptedBy ?? null]);
+}
+
+const hasTerminalRoom = data => Boolean(data?.outcome || data?.match?.state?.gameOver === true);
+
+// Mesma rodada e os mesmos dois jogadores do eco local; rejeita leitura nula, malformada ou de outro contexto.
+function sameRoomIdentity(data, expected) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || (data.round ?? 0) !== (expected.round ?? 0)) return false;
+  const white = data.players?.white, black = data.players?.black;
+  const ew = expected.players?.white, eb = expected.players?.black;
+  return Boolean(white && black && ew && eb && white.uid === ew.uid && white.sessionId === ew.sessionId &&
+    black.uid === eb.uid && black.sessionId === eb.sessionId);
+}
+
+// Usa a configuração efetiva do SDK, inclusive no Emulator.
+export function terminalReadURL(databaseURL, roomCode) {
+  if (typeof roomCode !== 'string' || !/^[A-Z0-9]{6}$/.test(roomCode)) throw new Error('Sala inválida.');
+  const url = new URL(databaseURL);
+  const local = url.origin === 'http://127.0.0.1:9000' && url.searchParams.get('ns') === 'demo-chess-audit';
+  const production = url.protocol === 'https:' && url.origin === new URL(firebaseConfig.databaseURL).origin && !url.search;
+  if ((!local && !production) || url.username || url.password || url.hash || url.pathname !== '/' ||
+      (local && (url.searchParams.getAll('ns').length !== 1 || [...url.searchParams.keys()].some(k => k !== 'ns')))) {
+    throw new Error('Destino de confirmação inválido.');
+  }
+  url.pathname = `/rooms/${roomCode}.json`;
+  return url;
+}
+
+// Confirma o resultado específico por leitura única, sem fallback para cache.
+export async function confirmTerminalRoom({ databaseURL, roomCode, user, expected, isCurrent,
+  fetchImpl = globalThis.fetch, attempts = 3, timeoutMs = 4000, delays = [400, 1200] }) {
+  const key = terminalRoomKey(expected);
+  const current = () => { try { return isCurrent() === true; } catch { return false; } };
+  if (!key || !user || !['white', 'black'].some(side => expected.players[side]?.uid === user.uid) || !current() ||
+      typeof fetchImpl !== 'function' || !Number.isInteger(attempts) || attempts < 1 || attempts > 5 ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000 ||
+      !Array.isArray(delays) || delays.some(ms => !Number.isInteger(ms) || ms < 0 || ms > 5000)) return null;
+  let hasValidRead = false, lastValidRead = null; // última leitura HTTP válida (200+JSON), mesmo que não bata com o eco local
+  for (let attempt = 0; attempt < attempts && current(); attempt++) {
+    const controller = new AbortController();
+    let timer;
+    let httpOk = false;
+    const started = performance.now();
+    try {
+      const operation = async () => {
+        const url = terminalReadURL(databaseURL, roomCode);
+        const token = await user.getIdToken();
+        if (typeof token !== 'string' || !token || controller.signal.aborted || !current()) return null;
+        url.searchParams.set('auth', token);
+        const response = await fetchImpl(url.href, { method: 'GET', cache: 'no-store', redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal }).catch(() => ({ ok: false, status: 0 }));
+        if (!response.ok || response.status !== 200) return null;
+        httpOk = true;
+        return await response.json();
+      };
+      const deadline = new Promise(resolve => {
+        timer = setTimeout(() => { controller.abort(); resolve(null); }, timeoutMs);
+      });
+      const data = await Promise.race([operation(), deadline]);
+      if (!current()) return null;
+      if (!controller.signal.aborted && performance.now() - started < timeoutMs && httpOk) {
+        const remoteKey = terminalRoomKey(data);
+        if (remoteKey === key) return data;
+        if (sameRoomIdentity(data, expected)) {
+          // Uma leitura incompatível da mesma partida só sinaliza divergência após as tentativas.
+          hasValidRead = true;
+          lastValidRead = data;
+        }
+        // Leitura nula, malformada ou de outra rodada/identidade: não prova nem desmente o candidato, só tenta de novo.
+      }
+    } catch {
+      // Não propaga URL autenticada, credencial ou exceção de transporte.
+    } finally { clearTimeout(timer); }
+    if (attempt + 1 < attempts && current()) await new Promise(resolve => setTimeout(resolve, delays[attempt] ?? 0));
+  }
+  if (!current()) return null;
+  // Classifica a divergência observada, sem confundi-la com indisponibilidade.
+  return hasValidRead ? { diverged: true, data: lastValidRead } : null;
+}
+
+// Mantém somente a confirmação do contexto mais recente e permite nova tentativa.
+export function createTerminalRoomGate({ confirm, apply, pending, diverge = () => {}, isCurrent }) {
+  let ticket = null;
+  let lastTerminal = null; // sobrevive a observações não-terminais, ao contrário do ticket, para comparar com o próximo terminal da mesma rodada
+  let settled = false; // true assim que o terminal da rodada atual já foi confirmado e aplicado; depois disso, nova escrita legítima (ex.: desconexão pós-partida) não é mais tratada como divergência pelo atalho
+  let running = false;
+  let requested = false;
+  const cancel = () => { ticket = null; requested = false; pending('idle'); };
+  const retry = async () => {
+    if (!ticket || !isCurrent()) return;
+    if (running) { requested = true; return; }
+    const request = ticket;
+    running = true;
+    requested = false;
+    pending('confirming');
+    const valid = () => ticket === request && isCurrent();
+    let confirmed = null;
+    try { confirmed = await confirm(request.data, valid); } catch {}
+    running = false;
+    if (!isCurrent()) return;
+    if (valid()) {
+      const matched = confirmed && !confirmed.diverged &&
+        terminalRoomKey(confirmed) === terminalRoomKey(request.data) && terminalRoomKey(confirmed);
+      if (matched) {
+        settled = true;
+        cancel();
+        apply(confirmed);
+      } else if (confirmed && confirmed.diverged) {
+        // Servidor confirmou um estado diferente do eco local: invalida, nunca aplica nenhum dos dois.
+        const localData = request.data;
+        cancel();
+        diverge(localData, confirmed.data);
+      } else pending('unconfirmed');
+    }
+    // Agrupa eventos concorrentes sem criar uma fila ilimitada de leituras.
+    if (ticket && (ticket !== request || requested)) void retry();
+  };
+  const observe = data => {
+    if (!isCurrent()) return;
+    if (!hasTerminalRoom(data)) {
+      // Atualizações não terminais da mesma rodada preservam a confirmação pendente.
+      if (!ticket || (ticket.data.round ?? 0) !== (data.round ?? 0)) cancel();
+      apply(data);
+      return;
+    }
+    // Usa a última observação terminal, não o ticket (que agora sobrevive a eventos não-terminais da mesma rodada).
+    const previous = lastTerminal;
+    const sameRound = previous && (previous.round ?? 0) === (data.round ?? 0);
+    // Compara somente antes de confirmar o encerramento da rodada.
+    const previousKey = sameRound && !settled && terminalRoomKey(previous);
+    const nextKey = terminalRoomKey(data);
+    // O atalho local sinaliza divergência entre observações terminais ainda não confirmadas.
+    if (previousKey && nextKey && previousKey !== nextKey) { cancel(); diverge(previous, data); return; }
+    if (!sameRound) settled = false;
+    lastTerminal = data;
+    ticket = { data };
+    void retry();
+  };
+  return { observe, retry, cancel };
 }
 
 const sessionId = crypto.randomUUID();
@@ -265,7 +431,7 @@ export function isObsoleteRoomRound(observedRound, incomingRound) {
 
 export function setupOnlineLobby(callbacks = {}) {
   const {
-    onReady = () => {}, onState = () => {}, onLeave = () => {}, onOpponentLeft = () => {}, onVoluntaryExit = () => {}, onOffer = () => {}, onOutcome = () => {}, onRematch = () => {}, onRound = () => {}, onReconnectPrompt = () => {}, onReconnectWaiting = () => {}, onReconnectFailed = () => {}, onReconnectDeclined = () => {}
+    onReady = () => {}, onState = () => {}, onLeave = () => {}, onOpponentLeft = () => {}, onVoluntaryExit = () => {}, onOffer = () => {}, onOutcome = () => {}, onRematch = () => {}, onRound = () => {}, onReconnectPrompt = () => {}, onReconnectWaiting = () => {}, onReconnectFailed = () => {}, onReconnectDeclined = () => {}, onInvalidate = () => {}
   } = callbacks;
   const close = document.getElementById('close-online-lobby');
   const create = document.getElementById('create-online-room');
@@ -311,6 +477,18 @@ export function setupOnlineLobby(callbacks = {}) {
     colorInputs.forEach(input => { input.disabled = locked; });
   };
   
+  const confirmationStatus = document.getElementById('online-confirmation-status');
+  const confirmationRetry = document.getElementById('online-confirmation-retry');
+  let terminalGate = null;
+  const showConfirmation = phase => {
+    if (confirmationStatus) {
+      confirmationStatus.hidden = phase !== 'unconfirmed';
+      confirmationStatus.textContent = phase === 'unconfirmed' ? 'Resultado ainda não confirmado. Tente novamente ao recuperar a conexão.' : '';
+    }
+    if (confirmationRetry) confirmationRetry.hidden = phase !== 'unconfirmed';
+  };
+  confirmationRetry?.addEventListener('click', () => { void terminalGate?.retry(); });
+
   let presenceUnsubscribe = null;
   let disconnectRegistration = null;
   let presenceGeneration = 0;
@@ -357,6 +535,8 @@ export function setupOnlineLobby(callbacks = {}) {
             room !== code
           ) return;
           
+          void terminalGate?.retry();
+
           const registration = svc.db.onDisconnect(path);
           
           try {
@@ -967,6 +1147,14 @@ export function setupOnlineLobby(callbacks = {}) {
     }
   }
 
+  // Confirma pelo servidor usando a autenticação e o contexto ativos.
+  function confirmRoomTerminal(svc, code, expected, valid) {
+    const user = svc.authentication.currentUser;
+    return confirmTerminalRoom({ databaseURL: svc.authentication.app.options.databaseURL,
+      roomCode: code, user, expected,
+      isCurrent: () => valid() && svc.authentication.currentUser?.uid === user?.uid });
+  }
+
   // Leitura sem escrita; conexão estável é necessária, não suficiente.
   async function reconcilePublication(detail) {
     const { cause, initial, nextPly, proposedState, uncertain } = detail || {};
@@ -975,7 +1163,12 @@ export function setupOnlineLobby(callbacks = {}) {
     }
     const svc = activeServices;
     const side = ownSide;
+    const code = room;
+    const generation = watchGeneration;
+    const round = observedRound;
     const uid = svc.authentication.currentUser.uid;
+    const validContext = () => room === code && watchGeneration === generation && observedRound === round &&
+      activeServices === svc && ownSide === side && svc.authentication.currentUser?.uid === uid;
     const connectedBefore = isConnectedNow();
     const generationBefore = getConnectionGeneration();
     instrumentLog('reconciliation-start', { cause, nextPly, publishingRound: initial.round, connected: connectedBefore, connectionGeneration: generationBefore });
@@ -986,6 +1179,18 @@ export function setupOnlineLobby(callbacks = {}) {
     } catch (error) {
       instrumentLog('reconciliation-read', { cause, ok: false, error: error?.message ?? String(error) });
       return { outcome: 'blocked', reason: 'leitura-falhou', fresh: null, connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+    }
+    // Um resultado recuperado pela leitura SDK ainda precisa de confirmação independente.
+    if (hasTerminalRoom(fresh)) {
+      const confirmed = await confirmRoomTerminal(svc, code, fresh, validContext);
+      if (confirmed && confirmed.diverged) {
+        // Estado lido pelo SDK não bate com o confirmado por REST: divergência, não indisponibilidade.
+        return { outcome: 'invalidate', reason: 'resultado-divergente', fresh: null,
+          connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+      }
+      if (!confirmed) return { outcome: 'blocked', reason: 'resultado-nao-confirmado', fresh: null,
+        connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+      fresh = confirmed;
     }
     const connectedAfter = isConnectedNow();
     const generationAfter = getConnectionGeneration();
@@ -1008,13 +1213,18 @@ export function setupOnlineLobby(callbacks = {}) {
     const connectivitySufficient = connectedBefore === true && connectedAfter === true &&
       generationBefore === generationAfter;
 
-    const verdict = decideReconciliation({
+    let verdict = decideReconciliation({
       cause, fresh, initial, side, uid,
       publishingRound: initial.round || 0, nextPly,
       serverNowEstimate: serverNow(),
       isOwnPlayer, samePublishedState, timelineEntryMatchesProposal, timelineEntryFound,
       connectivitySufficient, timelineComparisonAvailable, uncertain
     });
+
+    // Uma proposta terminal rejeitada ainda pode recuperar o estado anterior não terminal.
+    if (proposedState?.gameOver === true && !hasTerminalRoom(fresh) && ['confirmed', 'confirmed-advanced'].includes(verdict.outcome)) {
+      verdict = { outcome: 'blocked', reason: 'resultado-nao-confirmado' };
+    }
 
     instrumentLog('reconciliation-' + (
       verdict.outcome === 'recovered' ? 'recovered' :
@@ -1065,6 +1275,8 @@ export function setupOnlineLobby(callbacks = {}) {
   // Encerra o monitoramento e invalida callbacks anteriores
   function stopWatching() {
     ++watchGeneration;
+    terminalGate?.cancel();
+    terminalGate = null;
     
     if (unsubscribe) {
       unsubscribe();
@@ -1083,231 +1295,264 @@ export function setupOnlineLobby(callbacks = {}) {
       `rooms/${roomCode}`
     );
     
-    unsubscribe = svc.db.onValue(
-      path,
-      snapshot => {
-        if (generation !== watchGeneration || room !== roomCode) return;
-        
-        const data = snapshot.val();
-        
-        if (!data) {
-          stopWatching();
-          void stopPresence();
-          room = null;
-          updateTimeLock(false);
-          updateVariantLock(false);
-          ownSide = null;
-          activeServices = null;
-          readyNotified = false;
-          onLeave();
-          current.textContent = '';
-          message('Sala indisponível ou encerrada.');
-          return;
-        }
-        
-        // Ignora rodada antiga antes de aplicar qualquer efeito.
-        if (isObsoleteRoomRound(observedRound, data.round)) return;
-
-        const players = data.players || {};
-        
-        // Atualiza a cor atribuída ao jogador após a reconexão
-        const assigned = ['white', 'black'].find(side =>
-          isOwnPlayer(players[side], svc.authentication.currentUser.uid)
-        );
-        
-        if (assigned && assigned !== ownSide) {
-          ownSide = assigned;
-          readyNotified = false;
-        }
-        
-        // Processa desconexões por transação para preservar alterações simultâneas
-        for (const side of ['white', 'black']) {
-          if (
-            players[side] &&
-            (players[side].connected === false ||
-              data.presence?.[players[side].sessionId] === false) && ['ready', 'reconnecting'].includes(data.status)
-          ) {
-            void markInterrupted(svc, roomCode, side);
-            break;
-          }
-        }
-        if (ownSide && !isOwnPlayer(players[ownSide], svc.authentication.currentUser.uid)) {
-          stopWatching();
-          void stopPresence();
-          room = null;
-          updateTimeLock(false);
-          updateVariantLock(false);
-          ownSide = null;
-          readyNotified = false;
-          onLeave();
-          message('Você não está mais nesta sala.');
-          return;
-        }
-        
-        if (ownSide && data.status === 'interrupted') {
-          if (data.outcome?.type === 'timeout' && readyNotified) {
-            onOutcome(data.outcome, data.departureKind, data.match?.ply);
-            message('Partida encerrada por tempo.');
-            return;
-          }
-          if (data.departureKind === 'left' && data.interruptedBy !== ownSide) {
-            if (!voluntaryExitNotified) {
-              voluntaryExitNotified = true;
-              onVoluntaryExit();
-            }
-            return;
-          }
-          if (data.outcome && ['abort', 'abandon'].includes(data.outcome.type) &&
-            data.interruptedBy !== ownSide) {
-            onOutcome(data.outcome, data.departureKind, data.match?.ply);
-            message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
-            return;
-          }
-          if (readyNotified) {
-            readyNotified = false;
-            
-            if (!data.rejoinable) onOpponentLeft();
-          }
-          message(data.rejoinable ?
-            'Sala preservada. O adversário pode retornar pelo código para propor uma nova partida.' :
-            'Partida encerrada. Esta sala não aceita reconexão.');
-          return;
-        }
-        if (ownSide && data.status === 'reconnecting') {
-          const request = data.reconnect;
-          if (!request) return;
-          if (readyNotified) {
-            readyNotified = false;
-            onOpponentLeft();
-          }
-          const key = `${request.id}:${Boolean(request.accepted?.[ownSide])}`;
-          if (key !== lastReconnectKey) {
-            lastReconnectKey = key;
-            const context = { side: ownSide, onlineAction: action };
-            if (request.accepted?.[ownSide]) onReconnectWaiting(context);
-            else onReconnectPrompt(context);
-          }
-          if (!reconnectTimer || request.expiresAt !== reconnectDeadline) {
-            startReconnectTimer(svc, roomCode, request.expiresAt);
-          }
-          return;
-        }
-        if (ownSide && ['reconnect-failed', 'reconnect-declined'].includes(data.status)) {
-          clearReconnectTimer();
-          if (terminalNotice !== data.status) {
-            terminalNotice = data.status;
-            if (data.status === 'reconnect-declined' && data.declinedBy !== ownSide) {
-              onReconnectDeclined();
-            } else if (data.status === 'reconnect-failed') onReconnectFailed();
-          }
-          return;
-        }
-        if (ownSide && data.status === 'ready') {
-          voluntaryExitNotified = false;
-          clearReconnectTimer();
-          lastReconnectKey = null;
-          terminalNotice = null;
-        }
-        
-        if (ownSide && data.status === 'ready' && !readyNotified) {
-          readyNotified = true;
-          
-          lastMatchPly = -1;
-          observedRound = data.round || 0;
-          onReady({
-            roomCode,
-            side: ownSide,
-            playerNames: { white: cleanName(players.white?.name) || 'Brancas', black: cleanName(players.black?.name) || 'Pretas' },
-            publishState,
-            peekRoomMatch,
-            reconcilePublication,
-            onlineAction: action,
-            timeControl: data.timeControl || { initialTime: 600000, incrementTime: 0 },
-            variant: data.variant === 'chess960' ? 'chess960' : 'classic',
-            chess960Position: Number.isInteger(data.chess960Position) &&
-              data.chess960Position >= 0 && data.chess960Position <= 959 ?
-              data.chess960Position : 518,
-            // Usa a rodada real da sala, inclusive na reconexão.
-            round: data.round || 0,
-            hasMatch: Boolean(data.match?.state)
-          });
-        }
-        if (ownSide && readyNotified) {
-          const round = data.round || 0;
-          if (observedRound === null) observedRound = round;
-          else if (round !== observedRound) {
-            observedRound = round;
-            lastMatchPly = -1;
-            onRound(round);
-          }
-          onRematch(data.rematchOffer || null);
-          onOffer(data.drawOffer || null);
-        }
-        const match = data.match;
-        if (ownSide && readyNotified && match?.state &&
-          (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
-          lastMatchPly = match.ply;
-          lastClockAnchor = match.turnStartedAt;
-          // Correlaciona logs dos clientes por sala, rodada e ply.
-          instrumentLog('receive-state', {
-            roomCode, side: ownSide, round: match.round, ply: match.ply, turn: match.turn,
-            turnStartedAt: match.turnStartedAt, budgetWhite: match.budgetWhite, budgetBlack: match.budgetBlack,
-            move: match.state.moveHistory?.at(-1)?.san || match.state.moveHistory?.at(-1)?.notation || null,
-            remotePositionKey: instrumentPositionFingerprint(match.state)
-          });
-          onState(match.state, match.ply, expandOnlineTimeline(match.timeline, match.state), {
-            round: match.round,
-            ply: match.ply,
-            turn: match.turn,
-            turnStartedAt: match.turnStartedAt,
-            budgetWhite: match.budgetWhite,
-            budgetBlack: match.budgetBlack
-          });
-        }
-        
-        if (ownSide && readyNotified && data.outcome) {
-          instrumentLog('receive-outcome', { roomCode, side: ownSide, round: data.round || 0,
-            ply: match?.ply, turn: match?.turn, turnStartedAt: match?.turnStartedAt,
-            budgetWhite: match?.budgetWhite, budgetBlack: match?.budgetBlack, outcome: data.outcome });
-          onOutcome(data.outcome, data.departureKind, data.match?.ply);
-        }
-        const members = ['white', 'black']
-          .filter(side => Boolean(players[side])).length;
-        
-        current.textContent =
-          `Sala: ${roomCode} · ${members}/2 jogadores`;
-        
-        if (data.status === 'waiting') {
-          const timeoutMinutes = WAITING_ROOM_TIMEOUT / 60000;
-          const creatorConnected = isPlayerConnected(
-            data,
-            data.creatorSide
-          );
-          
-          if (members === 2) {
-            message(
-              creatorConnected ?
-              'Aguardando a conexão do convidado.' :
-              `Aguardando o retorno do criador. ` +
-              `A sala expira após ${timeoutMinutes} minutos de desconexão.`
-            );
-          } else {
-            message(
-              'Compartilhe o código da sala, ' +
-              `caso se desconecte, você terá ${timeoutMinutes} minutos para retornar, ` +
-              'após esse prazo, o código da sala expirará.'
-            );
-          }
-        } else if (members === 2) {
-          message('Dois jogadores conectados! Iniciando partida.');
-        }
-      },
-      error => {
-        message(
-          `Erro ao acompanhar sala: ${error.message}`
-        );
+    const isCurrent = () => generation === watchGeneration && room === roomCode;
+    // Reutiliza a entrega validada quando a saída ocorre logo após o resultado.
+    const receiveMatch = data => {
+      const match = data.match;
+      if (ownSide && readyNotified && match?.state &&
+        (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
+        lastMatchPly = match.ply;
+        lastClockAnchor = match.turnStartedAt;
+        // Correlaciona logs dos clientes por sala, rodada e ply.
+        instrumentLog('receive-state', {
+          roomCode, side: ownSide, round: match.round, ply: match.ply, turn: match.turn,
+          turnStartedAt: match.turnStartedAt, budgetWhite: match.budgetWhite, budgetBlack: match.budgetBlack,
+          move: match.state.moveHistory?.at(-1)?.san || match.state.moveHistory?.at(-1)?.notation || null,
+          remotePositionKey: instrumentPositionFingerprint(match.state)
+        });
+        onState(match.state, match.ply, expandOnlineTimeline(match.timeline, match.state), {
+          round: match.round,
+          ply: match.ply,
+          turn: match.turn,
+          turnStartedAt: match.turnStartedAt,
+          budgetWhite: match.budgetWhite,
+          budgetBlack: match.budgetBlack
+        });
       }
-    );
+    };
+    const applyRoom = data => {
+      if (!isCurrent()) return;
+      
+      if (!data) {
+        stopWatching();
+        void stopPresence();
+        room = null;
+        updateTimeLock(false);
+        updateVariantLock(false);
+        ownSide = null;
+        activeServices = null;
+        readyNotified = false;
+        onLeave();
+        current.textContent = '';
+        message('Sala indisponível ou encerrada.');
+        return;
+      }
+      
+      // Ignora rodada antiga antes de aplicar qualquer efeito.
+      if (isObsoleteRoomRound(observedRound, data.round)) return;
+
+      const players = data.players || {};
+      
+      // Atualiza a cor atribuída ao jogador após a reconexão
+      const assigned = ['white', 'black'].find(side =>
+        isOwnPlayer(players[side], svc.authentication.currentUser.uid)
+      );
+      
+      if (assigned && assigned !== ownSide) {
+        ownSide = assigned;
+        readyNotified = false;
+      }
+      
+      // Processa desconexões por transação para preservar alterações simultâneas
+      for (const side of ['white', 'black']) {
+        if (
+          players[side] &&
+          (players[side].connected === false ||
+            data.presence?.[players[side].sessionId] === false) && ['ready', 'reconnecting'].includes(data.status)
+        ) {
+          void markInterrupted(svc, roomCode, side);
+          break;
+        }
+      }
+      if (ownSide && !isOwnPlayer(players[ownSide], svc.authentication.currentUser.uid)) {
+        stopWatching();
+        void stopPresence();
+        room = null;
+        updateTimeLock(false);
+        updateVariantLock(false);
+        ownSide = null;
+        readyNotified = false;
+        onLeave();
+        message('Você não está mais nesta sala.');
+        return;
+      }
+      
+      if (ownSide && data.status === 'interrupted') {
+        if (readyNotified && isNormalFinish(data) && (data.round || 0) === observedRound) {
+          receiveMatch(data);
+          if (data.outcome && data.outcome.type !== 'timeout') {
+            onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          }
+        }
+        if (data.outcome?.type === 'timeout' && readyNotified) {
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          message('Partida encerrada por tempo.');
+          return;
+        }
+        // Entrega o abandono ou aborto confirmado antes do aviso genérico de saída.
+        if (readyNotified && confirmedVoluntaryDeparture(data, ownSide, observedRound)) {
+          receiveMatch(data);
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
+          return;
+        }
+        if (data.departureKind === 'left' && data.interruptedBy !== ownSide) {
+          if (!voluntaryExitNotified) {
+            voluntaryExitNotified = true;
+            onVoluntaryExit();
+          }
+          return;
+        }
+        if (data.outcome && ['abort', 'abandon'].includes(data.outcome.type) &&
+          data.interruptedBy !== ownSide) {
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
+          return;
+        }
+        if (readyNotified) {
+          readyNotified = false;
+          
+          if (!data.rejoinable) onOpponentLeft();
+        }
+        message(data.rejoinable ?
+          'Sala preservada. O adversário pode retornar pelo código para propor uma nova partida.' :
+          'Partida encerrada. Esta sala não aceita reconexão.');
+        return;
+      }
+      if (ownSide && data.status === 'reconnecting') {
+        const request = data.reconnect;
+        if (!request) return;
+        if (readyNotified) {
+          readyNotified = false;
+          onOpponentLeft();
+        }
+        const key = `${request.id}:${Boolean(request.accepted?.[ownSide])}`;
+        if (key !== lastReconnectKey) {
+          lastReconnectKey = key;
+          const context = { side: ownSide, onlineAction: action };
+          if (request.accepted?.[ownSide]) onReconnectWaiting(context);
+          else onReconnectPrompt(context);
+        }
+        if (!reconnectTimer || request.expiresAt !== reconnectDeadline) {
+          startReconnectTimer(svc, roomCode, request.expiresAt);
+        }
+        return;
+      }
+      if (ownSide && ['reconnect-failed', 'reconnect-declined'].includes(data.status)) {
+        clearReconnectTimer();
+        if (terminalNotice !== data.status) {
+          terminalNotice = data.status;
+          if (data.status === 'reconnect-declined' && data.declinedBy !== ownSide) {
+            onReconnectDeclined();
+          } else if (data.status === 'reconnect-failed') onReconnectFailed();
+        }
+        return;
+      }
+      if (ownSide && data.status === 'ready') {
+        voluntaryExitNotified = false;
+        clearReconnectTimer();
+        lastReconnectKey = null;
+        terminalNotice = null;
+      }
+      
+      if (ownSide && data.status === 'ready' && !readyNotified) {
+        readyNotified = true;
+        
+        lastMatchPly = -1;
+        observedRound = data.round || 0;
+        onReady({
+          roomCode,
+          side: ownSide,
+          playerNames: { white: cleanName(players.white?.name) || 'Brancas', black: cleanName(players.black?.name) || 'Pretas' },
+          publishState,
+          peekRoomMatch,
+          reconcilePublication,
+          onlineAction: action,
+          timeControl: data.timeControl || { initialTime: 600000, incrementTime: 0 },
+          variant: data.variant === 'chess960' ? 'chess960' : 'classic',
+          chess960Position: Number.isInteger(data.chess960Position) &&
+            data.chess960Position >= 0 && data.chess960Position <= 959 ?
+            data.chess960Position : 518,
+          // Usa a rodada real da sala, inclusive na reconexão.
+          round: data.round || 0,
+          hasMatch: Boolean(data.match?.state)
+        });
+      }
+      if (ownSide && readyNotified) {
+        const round = data.round || 0;
+        if (observedRound === null) observedRound = round;
+        else if (round !== observedRound) {
+          observedRound = round;
+          lastMatchPly = -1;
+          onRound(round);
+        }
+        onRematch(data.rematchOffer || null);
+        onOffer(data.drawOffer || null);
+      }
+      const match = data.match;
+      receiveMatch(data);      
+      if (ownSide && readyNotified && data.outcome) {
+        instrumentLog('receive-outcome', { roomCode, side: ownSide, round: data.round || 0,
+          ply: match?.ply, turn: match?.turn, turnStartedAt: match?.turnStartedAt,
+          budgetWhite: match?.budgetWhite, budgetBlack: match?.budgetBlack, outcome: data.outcome });
+        onOutcome(data.outcome, data.departureKind, data.match?.ply);
+      }
+      const members = ['white', 'black']
+        .filter(side => Boolean(players[side])).length;
+      
+      current.textContent =
+        `Sala: ${roomCode} · ${members}/2 jogadores`;
+      
+      if (data.status === 'waiting') {
+        const timeoutMinutes = WAITING_ROOM_TIMEOUT / 60000;
+        const creatorConnected = isPlayerConnected(
+          data,
+          data.creatorSide
+        );
+        
+        if (members === 2) {
+          message(
+            creatorConnected ?
+            'Aguardando a conexão do convidado.' :
+            `Aguardando o retorno do criador. ` +
+            `A sala expira após ${timeoutMinutes} minutos de desconexão.`
+          );
+        } else {
+          message(
+            'Compartilhe o código da sala, ' +
+            `caso se desconecte, você terá ${timeoutMinutes} minutos para retornar, ` +
+            'após esse prazo, o código da sala expirará.'
+          );
+        }
+      } else if (members === 2) {
+        message('Dois jogadores conectados! Iniciando partida.');
+      }
+    };
+    terminalGate = createTerminalRoomGate({
+      confirm: (expected, valid) => confirmRoomTerminal(svc, roomCode, expected, valid),
+      apply: applyRoom,
+      pending: showConfirmation,
+      diverge: (localData, remoteData) => {
+        // Só relata campos estruturais, nunca a URL/credencial envolvida na confirmação.
+        instrumentLog('terminal-divergence', {
+          roomCode, side: ownSide,
+          localRound: localData?.round ?? null, localOutcome: localData?.outcome?.type ?? null,
+          remoteRound: remoteData?.round ?? null, remoteOutcome: remoteData?.outcome?.type ?? null
+        });
+        onInvalidate('resultado-divergente');
+      },
+      isCurrent
+    });
+    unsubscribe = svc.db.onValue(path, snapshot => {
+      if (!isCurrent()) return;
+      const data = snapshot.val();
+      if (data && isObsoleteRoomRound(observedRound, data.round)) return;
+      terminalGate.observe(data);
+    }, error => {
+      if (!isCurrent()) return;
+      terminalGate?.cancel();
+      message(`Erro ao acompanhar sala: ${error.message}`);
+    });
   }
   
   close.addEventListener('click', () => {
@@ -1737,6 +1982,18 @@ export function setupOnlineLobby(callbacks = {}) {
 export function isNormalFinish(data) {
   return data.outcome?.type === 'draw' || data.outcome?.type === 'resign' ||
     data.outcome?.type === 'timeout' || data.match?.state?.gameOver === true;
+}
+
+// Classifica somente a saída do adversário já confirmada na rodada atual.
+export function confirmedVoluntaryDeparture(data, ownSide, observedRound) {
+  if (!data || !['white', 'black'].includes(ownSide) || data.status !== 'interrupted' ||
+      data.departureKind !== 'left' || data.terminal !== true || data.rejoinable === true ||
+      !Number.isSafeInteger(observedRound) || (data.round ?? 0) !== observedRound || isNormalFinish(data)) return false;
+  const opponent = ownSide === 'white' ? 'black' : 'white';
+  if (data.interruptedBy !== opponent || data.outcome?.loser !== opponent) return false;
+  const ply = data.match?.ply ?? 0;
+  if (!Number.isSafeInteger(ply) || ply < 0 || (data.match && (data.match.round ?? 0) !== observedRound)) return false;
+  return data.outcome.type === (ply > 0 ? 'abandon' : 'abort');
 }
 
 // Define o resultado de uma saída conforme a existência de lances na partida

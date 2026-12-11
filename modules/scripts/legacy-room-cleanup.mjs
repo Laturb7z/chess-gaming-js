@@ -1,7 +1,4 @@
-// Utilitário histórico da Fase 1, sem autorização ou validação para uso em produção.
-// A recuperação foi validada apenas em cenários sintéticos do Emulator, não neste script administrativo.
-// O modo padrão é somente leitura; qualquer alteração depende de autorização, backup e revisão administrativa.
-// A limpeza de dados reais foi adiada na v1.1.1; não execute este utilitário em produção.
+// Utilitário histórico, somente leitura por padrão; não validado nem autorizado em produção, cuja limpeza foi adiada.
 
 import { initializeApp, cert, applicationDefault } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';

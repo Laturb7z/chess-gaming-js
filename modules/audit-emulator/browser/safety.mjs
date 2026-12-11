@@ -1,6 +1,6 @@
 export const origin = 'http://127.0.0.1:8088';
 export const project = 'demo-chess-audit';
-export const fingerprint = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
+export const fingerprint = 'c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785';
 export const rulesHash = '452cbd2f9a5f0a668a876996e1bea3995f8a135ab2071c1022fa80718448dede';
 export const cdn = 'https://www.gstatic.com/firebasejs/10.14.1/';
 export const mapped = new Map(['app','auth','database'].map(x=>[`${cdn}firebase-${x}.js`, `/__audit/${x}.js`]));

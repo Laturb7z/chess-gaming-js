@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:quick && npm run test:extended",
-    "test:quick": "node modules/tests/modules.mjs && node --test modules/tests/regression.mjs && npm run test:security && node modules/tests/online-timeline.mjs && node modules/tests/position-key.mjs && node modules/tests/initial-clock-rebase.mjs && node modules/tests/retry-margin.mjs && node --test modules/tests/online-blocked-export-clock.mjs && npm run test:browser-unit",
+    "test:quick": "node modules/tests/modules.mjs && node --test modules/tests/regression.mjs && npm run test:security && node modules/tests/online-timeline.mjs && node modules/tests/position-key.mjs && node modules/tests/initial-clock-rebase.mjs && node modules/tests/retry-margin.mjs && node --test modules/tests/online-blocked-export-clock.mjs && node --test modules/tests/online-terminal-confirmation.mjs && npm run test:browser-unit",
     "test:security": "node modules/tests/publication-gate.mjs && node modules/tests/authoritative-clock.mjs && node modules/tests/timeout-rules.mjs && node modules/tests/premove-publication-regression.mjs && node modules/tests/online-reconciliation.mjs && node modules/tests/schema-closure.mjs && node --test modules/tests/schema-phase2a.test.mjs modules/tests/schema-phase2b.test.mjs",
     "test:extended": "node modules/tests/perft.mjs && node modules/tests/validate.mjs",
     "test:modules": "node modules/tests/modules.mjs",

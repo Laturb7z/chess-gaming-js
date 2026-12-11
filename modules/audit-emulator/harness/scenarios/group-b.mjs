@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import {start,setup,call,raw,publish,read,waitForShimEvent,waitReconnected,waitConnection,diagnostics,sleep,verify,pass} from './common.mjs';
 import {samePublishedState} from '../../../../src/script/systems/onlinePublication.js';
 
-// B3-pre-sdk é um controle de fronteira distinto de B3-browser (ACK real perdido).
-// O antigo B3 ficou INCONCLUSIVE: não comprovava envio em voo. Não converte
-// essa evidência histórica em PASS de uncertain; testa somente a entrada real.
+// B3-pre-sdk cobre a entrada da transação; a evidência histórica em voo permanece inconclusiva.
 async function runB3(ctx){
   const {s,room}=await start(ctx);
   const mark=(await diagnostics(ctx)).length;

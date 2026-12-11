@@ -3,7 +3,7 @@
 // Chess Gaming JS v1.1.1
 
 // Fingerprint próprio do módulo.
-export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
+export const BUILD_FINGERPRINT = 'c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785';
 
 // Chave exata, sem hash: tabuleiro, turno, direitos de roque e en passant legal.
 export function compactPositionKey(state) {

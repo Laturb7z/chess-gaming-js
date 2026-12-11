@@ -1,15 +1,10 @@
-// Grupo C: valida o fechamento estrutural da Fase 1 em salas sintéticas no Emulator.
-// C0 cobre criação; C1/C2/C4/C5 cobrem salas existentes; C3 verifica a continuidade legítima.
-// RC-05: compara os conjuntos de regras históricos sob as mesmas condições locais.
-// RC-06: distingue os cenários de criação dos cenários de atualização de sala.
-// A compatibilidade de registros legados é tratada separadamente pelo Grupo D.
+// Grupo C: fechamento da Fase 1 em salas sintéticas, comparando criação, atualização e continuidade (RC-05/RC-06).
 
 import assert from 'node:assert/strict';
 import { auditRulesMode } from '../rules-mode.mjs';
 import { start, publish, read, verify, call, pass } from './common.mjs';
 
-// Somente o baseline original permite campos extras em timeControl/match.
-// O baseline Fase 1 mantém o fechamento e exercita o Grupo C como o candidato.
+// Apenas o baseline original aceita campos extras; os demais exercitam o fechamento.
 const MODE = auditRulesMode();
 const BASELINE = MODE === 'original';
 const MODE_NOTE = `[modo de regras: ${MODE}]`;

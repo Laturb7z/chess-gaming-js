@@ -14,32 +14,38 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 - Pré-moves nos modos compatíveis
 - Histórico de lances, replay, análise de variantes e exportação FEN e PGN
 - Estatísticas, partidas arquivadas e retomada de partidas salvas
-- Importação de FEN por texto e PGN por arquivo ou texto, com replay e análise, sem contabilizar as partidas importadas nas estatísticas de resultados. Os relógios das partidas importadas exibem `--:--`
+- Importação de FEN por texto e PGN por arquivo ou texto, com replay e análise. Partidas importadas não contam nas estatísticas e exibem `--:--` nos relógios
 - Análise de lances, precisão, barra de avaliação e sugestões da Engine
 - Animações e feedback visual dos movimentos
 
 ## Segurança e estabilidade do PvP Online
 
-A v1.1.1 — Stability Update mantém a validação independente de lances e o relógio autoritativo, acrescentando recuperação não destrutiva de rejeições, reconciliação de publicações incertas, compactação de estados e proteção contra callbacks obsoletos. O relógio permanece parado até o primeiro contato das brancas; após o início, a desconexão não pausa o tempo autoritativo.
+A v1.1.1 — Stability Update mantém o validador independente de lances e o relógio autoritativo. O relógio inicia no primeiro contato das brancas e continua durante desconexões. O jogo recupera estados confirmados após falhas de publicação e descarta operações antigas.
 
-As regras da Fase 2B do Firebase ampliam a validação estrutural de registros de partida, estados e históricos online, sem substituir a validação independente de lances no cliente.
+As regras do Firebase restringem os campos, tipos e limites dos dados da partida. A confirmação REST verifica os resultados online diretamente no servidor, sem depender do cache do SDK. São realizadas até três tentativas automáticas e silenciosas. Se a confirmação falhar, é possível tentar novamente. Resultados provisórios não são contabilizados.
 
-A execução de referência #34 obteve 175/175 resultados consolidados (130 integrados e 45 de navegador). A revisão independente não encontrou divergências no escopo revisado, e a revalidação integrada no Termux obteve 42/42. Em 09/12/2026, os logs pós-implantação apresentados pelo operador registraram 9/9 escritas indevidas rejeitadas; o funcionamento em produção foi confirmado pelo operador.
+Uma divergência confirmada invalida a partida apenas no cliente afetado. A saída confirmada após o primeiro lance resulta em vitória por abandono para o adversário, com análise, exportação PGN e retorno ao menu, sem revanche. Antes do primeiro lance, a partida é abortada sem contabilização. O timeout mantém sua prioridade.
 
-A aprovação é limitada aos cenários exercitados. O residual R1, as limitações dos experimentos de reconexão, a ausência de verificação independente do hash remoto e a limpeza adiada dos dados legados estão documentados em [modules/README.md](modules/README.md) e no [CHANGELOG](CHANGELOG.md).
+Os diálogos de invalidação e abandono foram testados em dois navegadores. O teste original de segurança também foi repetido em produção, com a escrita indevida rejeitada pelo Firebase.
+
+A auditoria anterior à confirmação REST registrou 175/175 resultados aprovados (45 de navegador e 130 integrados). No pacote final, a suíte rápida, o perft, a validação de sucessores legítimos e o fingerprint foram aprovados. A suíte estendida passou na revisão anterior, mas a última execução foi parcial por limite de tempo.
+
+A nova auditoria integrada ainda está pendente. Os resultados, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md) e no [CHANGELOG](CHANGELOG.md).
 
 ## Testes
 
-Execute `npm run test:quick` para verificações rápidas ou `npm test` para a suíte local completa. Consulte [modules/README.md](modules/README.md) para os comandos e limites de cobertura.
+Execute `npm run test:quick` para testes rápidos ou `npm test` para a suíte local completa. Os demais comandos estão em [modules/README.md](modules/README.md).
+
+O workflow manual [browser/audit test](.github/workflows/browser-audit.yml) utiliza os jobs `audit_preflight_browser` e `audit_preflight_integrated`. A branch `audit/browser-master` é destinada à validação das atualizações antes do merge para `main`.
 
 ## Organização do projeto
 
-- `src/script/`: módulos da aplicação, separados por responsabilidade.
-- `src/style/`: estilos da interface.
-- `assets/`: peças, sons, aberturas e Stockfish.
-- `modules/`: testes, auditorias e scripts auxiliares.
-- `.github/workflows/`: auditoria automatizada.
-- `database.rules.json`: regras de referência do Firebase, sincronizadas com a cópia do Emulator.
+- `src/script/`: módulos da aplicação, separados por responsabilidade
+- `src/style/`: estilos da interface
+- `assets/`: peças, sons, aberturas e Stockfish
+- `modules/`: testes, auditorias e scripts auxiliares
+- `.github/workflows/`: auditoria automatizada
+- `database.rules.json`: regras de referência do Firebase, sincronizadas com a cópia do Emulator
 
 ## Tecnologias e créditos
 

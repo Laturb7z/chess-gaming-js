@@ -1,12 +1,12 @@
 # Testes e auditorias
 
-Ferramentas de validação do Chess Gaming JS, destinadas a verificar as regras do xadrez, a segurança e a estabilidade do PvP Online.
+Testes das regras do xadrez, da segurança e da estabilidade do PvP Online do Chess Gaming JS.
 
 ## Estrutura
 
-- `tests/`: testes locais de lógica, regressão e regras.
-- `audit-emulator/`: auditoria Firebase e integração entre clientes Node.js e Chromium.
-- `scripts/`: geração e verificação do fingerprint dos módulos críticos.
+- `tests/`: testes locais de lógica, regressão e regras
+- `audit-emulator/`: auditoria Firebase e integração entre clientes Node.js e Chromium
+- `scripts/`: geração e verificação do fingerprint dos módulos críticos
 
 ## Testes locais
 
@@ -20,6 +20,25 @@ Requerem Node.js 22. Execute na raiz do projeto, sem instalar dependências adic
 | `npm run test:security` | Publicações, relógios e reconciliação |
 | `npm run test:extended` | Perft e validação de estados |
 | `npm run test:browser-unit` | Testes locais da infraestrutura de navegador |
+| `node --test modules/tests/online-terminal-confirmation.mjs` | Contrato da confirmação terminal REST, também incluído na suíte rápida |
+
+## Confirmação de resultados online
+
+Os resultados recebidos pelo listener ou durante a reconciliação são verificados por uma leitura REST autenticada da sala, independente do cache do SDK. A verificação considera a criação da sala, a rodada, o ply, os jogadores, as sessões e o resultado.
+
+São feitas até três tentativas, com limite de quatro segundos por tentativa (incluindo autenticação e leitura da resposta) e intervalos de 400 e 1200 ms. A confirmação é silenciosa. Se não for concluída, a interface permite tentar novamente. A reconexão do SDK também pode retomar a confirmação. Nenhum resultado provisório é salvo.
+
+A invalidação ocorre apenas no cliente afetado. Ao sair de uma partida invalidada após lances jogados, o adversário recebe a vitória por abandono confirmada, com registro único, análise, PGN e retorno ao menu, sem revanche. Antes do primeiro lance, a partida é abortada sem resultado. O timeout confirmado mantém a prioridade.
+
+Não foram adicionados campos de denúncia ou permissões de punição remota. Uma inconsistência local não comprova trapaça.
+
+Em navegador real, foram verificados a invalidação no meio da partida, os resultados legítimos, a correção do AbortError e os diálogos de invalidação e abandono em dois clientes. O teste original de segurança foi repetido em produção, com escrita rejeitada.
+
+A investigação anterior registrou 8/8 verificações sintéticas e 8/8 verificações REST no Emulator. Os testes da confirmação terminal também cobrem o tratamento da saída, a confirmação do resultado e as ações do painel. Os resultados do pacote final estão na seção [Resultados](#resultados).
+
+Os testes sintéticos não substituem a integração com o Firebase Emulator, a interface, as estatísticas e o arquivamento. A nova auditoria integrada e a conferência independente das estatísticas, do arquivamento e da exportação PGN no fluxo de abandono ainda estão pendentes.
+
+A comparação de observações terminais locais e a correlação de identidade na classificação de divergência têm limitações conhecidas.
 
 ## Firebase Emulator
 
@@ -32,30 +51,37 @@ npm run test:emulator
 npm run test:emulator:integrated
 ```
 
-O preflight não substitui a execução integrada. O harness Node e a auditoria de navegador possuem lockfiles próprios. Preserve ambos e utilize `npm ci` para instalações reproduzíveis.
+O preflight não substitui a execução integrada. O harness Node e a auditoria de navegador possuem lockfiles próprios. Use `npm ci` para instalar as dependências.
 
-## Auditoria de navegador
+## Auditoria de navegador e integração
 
-Utiliza Chromium, Playwright, SDK Firebase e dois contextos independentes com emuladores locais. O workflow instala dependências por `npm ci`, verifica o fingerprint e executa a auditoria em um namespace de rede Linux isolado, restrito ao loopback.
+A auditoria de navegador usa Chromium, Playwright, SDK Firebase e dois contextos independentes com emuladores locais. O workflow instala as dependências com `npm ci`, verifica o fingerprint e executa os testes em uma rede Linux isolada, restrita ao loopback.
 
-No GitHub Actions, o workflow manual `Browser audit — Phase 1` (`.github/workflows/browser-audit.yml`) foi executado na branch `audit/browser-rev17` durante o desenvolvimento. Consulte `combined.json` no artifact `browser-audit-test` e os logs e códigos de saída no artifact `audit-integrated-differential`. O job diferencial utiliza quatro instâncias descartáveis do Emulator, isoladas entre si. Os conjuntos históricos de regras existem exclusivamente para comparação local; não são candidatos à implantação.
+O workflow manual [browser/audit test](../.github/workflows/browser-audit.yml) usa a branch `audit/browser-master`. Após a validação, as atualizações são integradas à `main`. Para usar `workflow_dispatch`, o workflow precisa existir na branch padrão.
 
-A auditoria coleta eventos estruturados do console por cliente, sem depender de controles de diagnóstico na interface.
+| Job | Finalidade | Artifact |
+| --- | --- | --- |
+| `audit_preflight_browser` | Auditoria de navegador com Chromium e Playwright | `browser-audit-test` |
+| `audit_preflight_integrated` | Auditoria integrada e diferencial de quatro conjuntos de regras | `integrated-audit-test` |
 
-Os controles de indisponibilidade dos emuladores são executados separadamente e incorporados ao resultado consolidado. O código de saída final é 0 para aprovação completa, 1 para falha e 2 para cobertura inconclusiva ou incompleta.
+Os jobs são independentes. A auditoria integrada usa quatro instâncias isoladas e descartáveis do Emulator para comparar as regras. As fixtures não são usadas em produção.
+
+Os eventos do console são coletados por cliente, sem controles de diagnóstico na interface. Os testes de indisponibilidade dos emuladores são executados separadamente e incluídos no resultado consolidado.
+
+Códigos de saída: `0` aprovado, `1` falha e `2` cobertura inconclusiva ou incompleta.
 
 ## Cobertura
 
-- Movimentos legais e ilegais, xadrez clássico e Chess960.
-- Validação de estados, regras Firebase e proteção dos relógios.
-- Publicação de lances, premoves, rejeições e reconciliação.
-- Promoção, roque, revanche e operações obsoletas.
-- Encerramento, estatísticas, arquivamento e exportação PGN.
-- Isolamento, independência dos clientes e integridade dos módulos.
+- Movimentos legais e ilegais, xadrez clássico e Chess960
+- Validação de estados, regras Firebase e proteção dos relógios
+- Publicação de lances, premoves, rejeições e reconciliação
+- Promoção, roque, revanche e operações obsoletas
+- Encerramento, estatísticas, arquivamento e exportação PGN
+- Isolamento, independência dos clientes e integridade dos módulos
 
 ## Identificadores dos testes
 
-As letras agrupam os cenários por finalidade; os números distinguem casos, não versões do projeto. `ply` significa meio-lance (movimento de um jogador). Os grupos PB, F, C, D e B3-browser compõem os 45 resultados do navegador.
+As letras identificam os grupos de testes e os números identificam os casos. `ply` significa meio-lance (movimento de um jogador). Os grupos PB, F, C, D e B3-browser somam os 45 resultados do navegador.
 
 ### P — pré-verificação da infraestrutura Node.js
 
@@ -136,7 +162,7 @@ As letras agrupam os cenários por finalidade; os números distinguem casos, nã
 | `C4.1-natural-outcome` | Resultado legítimo do adversário durante leitura retida |
 | `C4.1-natural-advance` | Avanço legítimo do adversário durante reconciliação |
 | `C4.2-snapshot-order` | Entrega controlada fora de ordem sem regressão do estado |
-| `C4.3-admin-invalid` | Estado inválido inserido pelo administrador local é rejeitado pelo cliente |
+| `C4.3-admin-invalid` | Rejeição de estado inválido pelo cliente em ambiente de teste |
 | `C5-click-drag-premove` | Bloqueio de clique, arraste e premove; relógio continua |
 | `C5-promotion-castling` | Bloqueio e controle positivo de promoção e roques clássico/Chess960 |
 | `C6-rematch` | Revanche com nova rodada e preservação do arquivo anterior |
@@ -184,22 +210,43 @@ As letras agrupam os cenários por finalidade; os números distinguem casos, nã
 
 ## Resultados
 
+Os 175 resultados da auditoria são anteriores à confirmação REST. Os artifacts não correspondem ao fingerprint final. A tabela também inclui os testes locais do pacote atual.
+
 | Verificação | Resultado |
 | --- | --- |
-| Validação de sucessores legítimos | 96.945 aceitos, sem rejeições indevidas na execução de referência |
-| Auditoria de navegador | 45/45 PASS consolidado, código de saída 0 na #34 |
-| Integrada — original | 18/18, código de saída 0 na #34 |
-| Integrada — Fase 1 | 30/30, código de saída 0 na #34 |
-| Integrada — Fase 2A | 40/40, código de saída 0 na #34 |
-| Integrada — Fase 2B | 42/42, código de saída 0 na #34 |
+| Validação de sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
+| Auditoria de navegador | 45/45, código de saída 0 |
+| Integrada — original | 18/18, código de saída 0 |
+| Integrada — Fase 1 | 30/30, código de saída 0 |
+| Integrada — Fase 2A | 40/40, código de saída 0 |
+| Integrada — Fase 2B | 42/42, código de saída 0 |
 | Total consolidado | 175/175 (resultados comparativos, não testes independentes únicos) |
-| Suíte estendida | Mensagem final de sucesso registrada no Termux; código de saída original não preservado |
+| Suíte rápida (pacote final) | Aprovada, código de saída 0 |
+| Suíte estendida (pacote final) | Parcial: perft e sucessores legítimos aprovados; limite de tempo antes do término |
+| Suíte estendida (revisão anterior) | Aprovada, código de saída 0, conforme registro anterior |
+| Confirmação terminal (pacote final) | 27/27 |
+| Infraestrutura de navegador, testes unitários (pacote final) | 28/28 |
+| Revalidação integrada no Termux | 42/42 |
+| Validação pós-implantação | 9/9 escritas indevidas rejeitadas em produção |
 
-O [relatório histórico de referência](audit-emulator/browser/evidence/browser-audit-reference.zip) é anterior à #34. Os artifacts da #34 e os relatórios históricos `FASE1-SCHEMA-CLOSURE.md`, `FASE2A-SCHEMA-CLOSURE.md` e `FASE2B-SCHEMA-CLOSURE.md` são preservados separadamente no arquivo de revisão, fora da raiz da distribuição. Referências a esses nomes em testes e scripts remetem aos documentos arquivados. A reexecução verde foi informada pelo operador, sem inspeção de seus artifacts individuais. Os resultados da #34 correspondem ao candidato validado no Emulator, não à implantação em produção. A revisão independente posterior confirmou a integridade e reproduziu as suítes rápida e estendida (exit 0). A revalidação integrada no Termux obteve 42/42. Em 09/12/2026, os logs pós-implantação fornecidos pelo operador registraram 9/9 escritas indevidas rejeitadas; a validação funcional em produção foi confirmada pelo operador. Essas evidências não verificam independentemente o hash remoto nem a compatibilidade integral das salas legadas. A limpeza de produção foi adiada.
+### Evidências
+
+- [browser-audit-test.zip](audit-emulator/browser/evidence/browser-audit-test.zip): 45 resultados PASS consolidados em `combined.json`, sem resultados ausentes, duplicados ou inesperados
+- [integrated-audit-test.zip](audit-emulator/evidence/integrated-audit-test.zip): 130 resultados aprovados nos grupos A–F, sem contar o preflight. Os quatro conjuntos de regras terminaram em código 0. P08 e P10 passaram com os emuladores ativos
+
+Os testes foram realizados no Emulator e em produção. O hash das regras ativas em produção e a compatibilidade de todas as salas antigas não foram verificados de forma independente. A limpeza dessas salas foi adiada.
 
 ### Validação estrutural
 
-As Fases 1, 2A e 2B ampliam o fechamento dos registros e a validação de seus tipos internos. As suítes locais de schema integram `npm run test:security`. Os controles integrados verificam também compatibilidade e recuperação de dados legados sintéticos. A cobertura não comprova toda a consistência referencial, cardinalidade ou conteúdo semântico dos estados e históricos; não autoriza limpeza administrativa em produção.
+A validação estrutural das regras Firebase foi ampliada em três fases complementares:
+
+- **Fase 1:** restrição dos campos aceitos no controle de tempo e no registro principal da partida
+- **Fase 2A:** fechamento dos registros de estado, timeline e históricos, restringindo campos desconhecidos
+- **Fase 2B:** validação dos tipos, campos internos e limites conhecidos de peças, lances, capturas, relógios e históricos
+
+As suítes locais fazem parte de `npm run test:security`. A auditoria integrada inclui testes de compatibilidade e recuperação de dados antigos sintéticos.
+
+Os testes não cobrem toda a consistência das referências, a quantidade de registros ou a legalidade dos lances. Não autorizam limpeza de dados em produção.
 
 ### Condições excepcionais
 
@@ -210,13 +257,13 @@ As Fases 1, 2A e 2B ampliam o fechamento dos registros e a validação de seus t
 | `B3-browser` | PASS | `controlled-fresh-handshake` |
 | `C4.1-natural-advance` | PASS | `controlled-fresh-handshake` |
 
-Os quatro resultados compartilham um experimento de reconexão com sessão independente controlada. O avanço do adversário ocorre naturalmente pelos canais normais do jogo, mas o antecedente do bloqueio é experimental. Os subexperimentos full-close e half-open com retomada convencional permanecem inconclusivos nos quatro cenários. A aprovação não comprova a recuperação de toda desconexão real nem sua frequência em produção.
+Os quatro casos passaram com reconexão em uma sessão independente controlada. O avanço do adversário ocorre pelo fluxo normal do jogo, mas o bloqueio inicial é experimental. Os testes de reconexão convencional (`full-close` e `half-open`) foram inconclusivos. Esses resultados não garantem recuperação em todas as desconexões reais.
 
 ## Manutenção e organização
 
-O utilitário `scripts/legacy-room-cleanup.mjs` é um registro histórico da Fase 1, não validado nem autorizado para uso em produção. A recuperação administrativa foi exercitada apenas nos cenários sintéticos do Emulator. A limpeza automática de salas antigas fica fora do escopo desta versão.
+O script `scripts/legacy-room-cleanup.mjs` é exclusivo dos testes sintéticos no Emulator. Não foi validado para produção. A limpeza automática de salas antigas está fora do escopo desta versão.
 
-A organização final mantém os testes, as fixtures, os lockfiles e a instrumentação necessária ao harness. Os cinco módulos críticos permanecem byte a byte iguais aos aprovados na revisão independente; a telemetria dispensável da análise arquivada foi removida em módulo separado.
+Os testes, fixtures, lockfiles e a instrumentação de auditoria foram mantidos. Comentários extensos foram reduzidos e o fingerprint dos cinco módulos críticos foi atualizado, sem mudanças intencionais na lógica. A telemetria de desempenho da análise arquivada foi removida anteriormente.
 
 ## Integridade do build
 
@@ -236,6 +283,6 @@ Atualize o valor esperado em `modules/audit-emulator/browser/safety.mjs` e execu
 
 ## Limitações
 
-Os testes abrangem cenários definidos de funcionamento, sincronização e segurança, incluindo condições excepcionais controladas. Não garantem cobertura de todas as posições, variantes ou condições de rede.
+Os testes cobrem cenários definidos de funcionamento, sincronização e segurança. Não abrangem todas as posições, variantes ou condições de rede.
 
 A validação independente no cliente complementa as regras do Firebase, mas não substitui um motor de xadrez autoritativo no servidor.

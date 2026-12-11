@@ -85,8 +85,7 @@ process.on('message', async msg => {
         send({ type: 'reply', id: msg.id, ok: Boolean(code), code });
         break;
       }
-      // ST-01: deriva o payload de uma criação legítima pelo lobby e testa
-      // criação em chaves novas, autenticado normalmente, sem bypass.
+      // ST-01 usa criação legítima e autenticação normal no Emulator.
       case 'probe-create-schema': {
         if (side !== 'white' || !/^[A-HJ-NP-Z2-9]{6}$/.test(msg.code)) throw new Error('Fixture de criação inválida');
         const db=auditDatabase(),uid=auditAuth()?.currentUser?.uid;
@@ -195,22 +194,10 @@ process.on('message', async msg => {
         send({type:'reply',id:msg.id,ok:true,denied,errorCode,before,after,endpoint:target.toString()});
         break;
       }
-      // Generalização de 'rules-negative-probe' para a Fase 1 (fechamento de
-      // schema): escreve diretamente num subcaminho da PRÓPRIA sala do
-      // cliente (rooms/{api.roomCode}/<msg.path>) — como um atacante externo
-      // faria por fora de publishState/onlineLobby.js — e relata se o
-      // servidor rejeitou (permission_denied) ou aceitou. msg.mode: 'set'
-      // sobrescreve o nó inteiro, 'update' aplica um merge raso (ex.: injetar
-      // um único campo desconhecido sem tocar nos demais). Nunca mascara uma
-      // rejeição por outro motivo: qualquer erro que não seja
-      // permission_denied é relançado, exatamente como em
-      // 'rules-negative-probe'.
+      // Controle negativo restrito ao Emulator; erros diferentes de permission_denied são relançados.
       case 'raw-write': {
         if (!api) throw new Error('raw-write indisponível: onReady ainda não disparou (sem sala/roomCode).');
-        // msg.path vazio/'' aponta para a raiz da própria sala (rooms/{roomCode}),
-        // usado pelo Grupo C para reproduzir um update() multi-caminho ancorado
-        // na raiz (ex.: {'timeControl/campo': valor}), e não apenas um update
-        // de subcaminho — ver group-c.mjs (RC-05).
+        // Controle de atualização na raiz da sala sintética, conforme RC-05.
         const target = ref(auditDatabase(), msg.path ? `rooms/${api.roomCode}/${msg.path}` : `rooms/${api.roomCode}`);
         const before = (await get(target)).val();
         let denied = false, errorCode = null;

@@ -3,7 +3,7 @@
 // Chess Gaming JS v1.1.1
 
 // Identificação do build efetivamente carregado pelo navegador.
-export const BUILD_FINGERPRINT = '52c17426a5a1781d2b241d93357d2b2e53fe4968a75605d2bcd69f462318ae1c';
+export const BUILD_FINGERPRINT = 'c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785';
 
 import { expandOnlineTimeline, BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";
@@ -259,6 +259,57 @@ document.addEventListener('DOMContentLoaded', function() {
     return !onlineMatchInvalidated && onlinePublication.owns(context, onlineMatchGeneration);
   }
   
+  // Preserva o resultado confirmado antes de encerrar o contexto da sala.
+  function applyOnlineVoluntaryExit() {
+    gameOver = true;
+    stopClock();
+    onlinePublish = null;
+    onlinePeekRoom = null;
+    onlineReconcile = null;
+    onlineMatchGeneration++;
+    onlinePublication.reset();
+    onlinePendingResult = null;
+    onlinePendingOutcome = null;
+    onlineAction = null;
+    checkmateOverlay.hidden = true;
+    opponentLeftOverlay.hidden = true;
+    invalidMatchOverlay.hidden = true;
+    drawAgreementOverlay.hidden = true;
+    resignOverlay.hidden = true;
+    rematchOverlay.hidden = true;
+    reconnectOverlay.hidden = true;
+    opponentExitedOverlay.hidden = false;
+    updateDrawButton();
+    updateUndoButton();
+  }
+
+  // Aplica a interrupção depois dos resultados já confirmados.
+  function applyOnlineOpponentLeft() {
+    gameOver = true;
+    stopClock();
+    
+    onlinePublish = null;
+    onlinePeekRoom = null;
+    onlineReconcile = null;
+    onlineMatchGeneration++;
+    onlinePublication.reset();
+    onlinePendingResult = null;
+    onlinePendingOutcome = null;
+    onlineAction = null;
+    
+    checkmateOverlay.hidden = true;
+    invalidMatchOverlay.hidden = true;
+    drawAgreementOverlay.hidden = true;
+    resignOverlay.hidden = true;
+    rematchOverlay.hidden = true;
+    
+    opponentLeftOverlay.hidden = false;
+    opponentExitedOverlay.hidden = true;
+    
+    updateDrawButton();
+    updateUndoButton();
+  }
+
   function finishOnlinePublication(context) {
     if (!onlinePublication.finish(context, onlineMatchGeneration) || onlineMatchInvalidated) return;
     if (context.incoming) applyIncomingOnlineState(...context.incoming);
@@ -267,6 +318,9 @@ document.addEventListener('DOMContentLoaded', function() {
     if (onlinePublication.current()) return;
     resolvePendingOnlineOutcomeIfReady();
     if (gameOver && resultRegistered) void archivePendingFinishedGame();
+    if (isVoluntaryAbandonmentPanel()) return;
+    if (context.departure === 'left') { applyOnlineVoluntaryExit(); return; }
+    if (context.departure === 'disconnected') { applyOnlineOpponentLeft(); return; }
     // O servidor confirma o timeout antes de exibir o resultado.
     if (!gameOver && context.timeout && getClockState().remainingTime[context.timeout] <= 0) void submitOnlineAction('timeout');
   }
@@ -459,8 +513,10 @@ document.addEventListener('DOMContentLoaded', function() {
     const status = document.getElementById('online-room-status');
     if (status) {
       status.textContent = kind === 'conexao-incerta' ?
-        'Não foi possível confirmar sua conexão com o servidor. Saia da sala para encerrar.' :
-        'A partida foi invalidada por uma inconsistência de sincronização. Saia da sala para encerrar.';
+        'Não foi possível confirmar sua conexão com o servidor. Volte ao menu para encerrar.' :
+        kind === 'resultado-divergente' ?
+        'O resultado confirmado pelo servidor diverge do exibido localmente. Volte ao menu para encerrar.' :
+        'A partida foi invalidada por uma inconsistência de sincronização. Volte ao menu para encerrar.';
     }
     showInvalidMatchDialog(kind);
     updateDrawButton();
@@ -681,6 +737,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const valid = ['draw', 'abort'].includes(outcome.type) ||
       (['timeout', 'abandon', 'resign'].includes(outcome.type) && ['white', 'black'].includes(outcome.loser));
     if (!valid) return false;
+    if (departureKind === 'left' && outcome.type === 'abandon' &&
+        (!Number.isSafeInteger(confirmedPly) || confirmedPly <= 0 || confirmedPly !== onlinePly)) return false;
     if (onlineSyncBlocked) {
       // Não arquiva uma posição otimista nem um histórico remoto ainda não validado.
       if (!Number.isInteger(confirmedPly) || confirmedPly !== onlinePly || !restoreLastConfirmedOnlineState()) {
@@ -722,7 +780,7 @@ document.addEventListener('DOMContentLoaded', function() {
       opponentLeftOverlay.querySelector('#opponent-left-title').textContent = 'PARTIDA ABORTADA';
       opponentLeftOverlay.querySelector('p').textContent =
         'Seu adversário saiu antes do primeiro lance. Nenhum resultado foi contabilizado.';
-      (departureKind === 'left' ? opponentExitedOverlay : opponentLeftOverlay).hidden = false;
+      opponentLeftOverlay.hidden = false;
     } else if (outcome.type === 'abandon' && ['white', 'black'].includes(outcome.loser)) {
       const winner = outcome.loser === 'white' ? 'black' : 'white';
       setGameResult(winner === 'white' ? '1-0' : '0-1',
@@ -731,7 +789,14 @@ document.addEventListener('DOMContentLoaded', function() {
       opponentLeftOverlay.querySelector('#opponent-left-title').textContent = 'VITÓRIA POR ABANDONO!';
       opponentLeftOverlay.querySelector('p').textContent =
         'Seu adversário abandonou a partida. Vitória registrada!';
-      (departureKind === 'left' ? opponentExitedOverlay : opponentLeftOverlay).hidden = false;
+      if (departureKind === 'left' && winner === onlineSide) {
+        opponentLeftOverlay.hidden = true;
+        opponentExitedOverlay.hidden = true;
+        document.getElementById('checkmate-title').textContent = 'VITÓRIA POR ABANDONO!';
+        checkmateWinner.textContent = 'A partida foi interrompida antes de sua conclusão. Sua vitória foi registrada.';
+        checkmateOverlay.hidden = false;
+        updateFinishedOnlineActions();
+      } else opponentLeftOverlay.hidden = false;
     } else if (outcome.type === 'resign' && ['white', 'black'].includes(outcome.loser)) {
       const winner = outcome.loser === 'white' ? 'black' : 'white';
       setGameResult(winner === 'white' ? '1-0' : '0-1',
@@ -857,7 +922,7 @@ document.addEventListener('DOMContentLoaded', function() {
         instrumentLog('reconciliation-restore-start', { side: onlineSide, ply: onlinePly, reason: 'invalidate' });
         const restoredInvalidate = restoreLastConfirmedOnlineState();
         instrumentLog('reconciliation-restore-end', { side: onlineSide, ply: onlinePly, restored: restoredInvalidate });
-        invalidateOnlineMatch('lance-proprio-rejeitado', verdict.reason);
+        invalidateOnlineMatch(verdict.reason === 'resultado-divergente' ? 'resultado-divergente' : 'lance-proprio-rejeitado', verdict.reason);
         return;
       }
       case 'blocked':
@@ -2188,11 +2253,15 @@ document.addEventListener('DOMContentLoaded', function() {
       <div class="checkmate-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
       <h2 id="invalid-match-title">PARTIDA INVALIDADA</h2>
       <p id="invalid-match-text">A partida foi bloqueada por uma inconsistência de sincronização.</p>
-      <button id="invalid-match-return" type="button"><i class="fa-solid fa-door-open"></i> Sair da sala</button>
+      <button id="invalid-match-return" type="button"><i class="fa-solid fa-house"></i> Voltar ao menu</button>
     </div>`;
   document.body.appendChild(invalidMatchOverlay);
-  document.getElementById('invalid-match-return').addEventListener('click', () => {
-    document.getElementById('leave-online-room')?.click();
+  const invalidMatchReturn = document.getElementById('invalid-match-return');
+  invalidMatchReturn.addEventListener('click', () => {
+    if (onlineLeaving) return;
+    opponentExitDestination = 'pvp';
+    invalidMatchReturn.disabled = true;
+    returnToMainMenu();
   });
   
   // Exibe a invalidação e oculta outros diálogos online.
@@ -2208,11 +2277,13 @@ document.addEventListener('DOMContentLoaded', function() {
     const text = {
       'estado-adversario-invalido': 'O adversário enviou um estado de jogo inválido. Por segurança, a partida foi encerrada neste dispositivo e nenhum resultado foi registrado.',
       'lance-proprio-rejeitado': 'Seu lance não pôde ser confirmado pelo servidor e a sala ficou em um estado inconsistente. A partida foi encerrada por segurança e nenhum resultado foi registrado.',
-      'conexao-incerta': 'Não foi possível confirmar sua conexão com o servidor. Para evitar um resultado incorreto, a partida foi bloqueada. Verifique sua internet e saia da sala.',
-      'validador-indisponivel': 'Não foi possível validar o próprio lance com segurança. Por precaução, a partida foi bloqueada antes de aceitar qualquer novo estado do adversário.'
+      'conexao-incerta': 'Não foi possível confirmar sua conexão com o servidor. Para evitar um resultado incorreto, a partida foi bloqueada. Verifique sua internet e volte ao menu.',
+      'validador-indisponivel': 'Não foi possível validar o próprio lance com segurança. Por precaução, a partida foi bloqueada antes de aceitar qualquer novo estado do adversário.',
+      'resultado-divergente': 'O resultado exibido não correspondia ao confirmado pelo servidor. A partida foi encerrada neste dispositivo por segurança e nenhum resultado foi registrado.'
     } [kind] || 'A partida foi bloqueada por uma inconsistência de sincronização. Nenhum resultado foi registrado.';
     document.getElementById('invalid-match-title').textContent = title;
     document.getElementById('invalid-match-text').textContent = text;
+    invalidMatchReturn.disabled = false;
     invalidMatchOverlay.hidden = false;
   }
   
@@ -2273,9 +2344,15 @@ document.addEventListener('DOMContentLoaded', function() {
       document.getElementById('leave-online-room').click();
     });
   
+  // O painel de abandono explícito não oferece revanche.
+  function isVoluntaryAbandonmentPanel() {
+    return gameMode === 'online' && /venceram por abandono$/i.test(gameTermination) &&
+      document.getElementById('checkmate-title').textContent === 'VITÓRIA POR ABANDONO!';
+  }
+
   // Identifica o vencedor das partidas online pelo nome
   function updateOnlineWinnerText() {
-    if (gameMode !== 'online') return;
+    if (gameMode !== 'online' || isVoluntaryAbandonmentPanel()) return;
     
     const winner = gameResult === '1-0' ? 'white' :
       gameResult === '0-1' ? 'black' : null;
@@ -2303,7 +2380,8 @@ document.addEventListener('DOMContentLoaded', function() {
       restartGameLabel,
       restartGameIcon,
       restartGameBtn,
-      onlineReturnMenuBtn
+      onlineReturnMenuBtn,
+      allowOnlineRematch: !isVoluntaryAbandonmentPanel()
     });
   }
   
@@ -2344,6 +2422,7 @@ document.addEventListener('DOMContentLoaded', function() {
   document.addEventListener('chess:online-leave-failed', () => {
     onlineLeaving = false;
     onlineReturnMenuBtn.disabled = false;
+    invalidMatchReturn.disabled = false;
   });
   
   document.addEventListener('chess:show-finished-result', () => {
@@ -4070,7 +4149,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     if (gameMode === 'online' && !reviewingArchivedGame) {
-      if (!gameOver || onlineRematchOffer) return;
+      if (!gameOver || onlineRematchOffer || isVoluntaryAbandonmentPanel()) return;
       
       void submitOnlineAction('rematch');
       return;
@@ -4154,7 +4233,7 @@ document.addEventListener('DOMContentLoaded', function() {
       resolvePendingOnlineOutcomeIfReady();
     },
     onRematch: offer => {
-      if (gameMode !== 'online' || onlineLeaving || onlineMatchInvalidated) return;
+      if (gameMode !== 'online' || onlineLeaving || onlineMatchInvalidated || isVoluntaryAbandonmentPanel()) return;
       const wasOffer = onlineRematchOffer;
       onlineRematchOffer = offer;
       if (!offer || offer.from === onlineSide) rematchOverlay.hidden = true;
@@ -4227,57 +4306,27 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       applyOnlineOutcome(outcome, departureKind, ply);
     },
-    
+    onInvalidate: (kind, detail) => invalidateOnlineMatch(kind, detail),
+
     onVoluntaryExit: () => {
-      
-      gameOver = true;
-      stopClock();
-      onlinePublish = null;
-      onlinePeekRoom = null;
-      onlineReconcile = null;
-      onlineMatchGeneration++;
-      onlinePublication.reset();
-      onlinePendingResult = null;
-      onlinePendingOutcome = null;
-      onlineAction = null;
-      checkmateOverlay.hidden = true;
-      opponentLeftOverlay.hidden = true;
-      invalidMatchOverlay.hidden = true;
-      drawAgreementOverlay.hidden = true;
-      resignOverlay.hidden = true;
-      rematchOverlay.hidden = true;
-      reconnectOverlay.hidden = true;
-      opponentExitedOverlay.hidden = false;
-      updateDrawButton();
-      updateUndoButton();
+      if (onlineMatchInvalidated || onlineLeaving || isVoluntaryAbandonmentPanel()) return;
+      const context = onlinePublication.current();
+      if (context && (onlinePendingOutcome || context.incoming?.[0]?.gameOver === true)) {
+        context.departure = 'left';
+        return;
+      }
+      applyOnlineVoluntaryExit();
     },
     onOpponentLeft: () => {
-      
-      gameOver = true;
-      stopClock();
-      
-      onlinePublish = null;
-      onlinePeekRoom = null;
-      onlineReconcile = null;
-      onlineMatchGeneration++;
-      onlinePublication.reset();
-      onlinePendingResult = null;
-      onlinePendingOutcome = null;
-      onlineAction = null;
-      
-      checkmateOverlay.hidden = true;
-      invalidMatchOverlay.hidden = true;
-      drawAgreementOverlay.hidden = true;
-      resignOverlay.hidden = true;
-      rematchOverlay.hidden = true;
-      
-      opponentLeftOverlay.hidden = false;
-      opponentExitedOverlay.hidden = true;
-      
-      updateDrawButton();
-      updateUndoButton();
+      if (onlineMatchInvalidated || onlineLeaving || isVoluntaryAbandonmentPanel()) return;
+      const context = onlinePublication.current();
+      if (context && (onlinePendingOutcome || context.incoming?.[0]?.gameOver === true)) {
+        context.departure = 'disconnected';
+        return;
+      }
+      applyOnlineOpponentLeft();
     },
-    
+
     onReconnectPrompt: (context) => {
       if (context) onlineAction = context.onlineAction;
       showReconnect('prompt');

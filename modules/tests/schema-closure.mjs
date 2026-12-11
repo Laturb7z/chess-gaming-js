@@ -1,5 +1,4 @@
-// Verifica o fechamento estrutural da Fase 1 com expressões das regras e fixtures sintéticas.
-// O interpretador local não substitui o Firebase Emulator; ST-12D exige validação administrativa separada.
+// Verifica expressões e fixtures da Fase 1; não substitui o Emulator nem a validação administrativa ST-12D.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -108,11 +107,7 @@ function ready({
   };
 }
 
-// Avança um lance de forma fisicamente coerente com a regra de relógio
-// autoritativo (mesmo cálculo de modules/tests/timeout-rules.mjs): debita do
-// lado que estava na vez o tempo decorrido (compensado pelo incremento),
-// exatamente no teto permitido pela regra, e preserva o orçamento do lado
-// que não jogou.
+// Simula o relógio autoritativo no limite permitido, preservando o orçamento do outro jogador.
 const advanceMove = (n, ply, turn) => {
   const moverSide = n.match.turn; // quem estava na vez antes deste lance
   const elapsed = NOW - n.match.turnStartedAt;
@@ -217,9 +212,7 @@ T('ST-12C', L, 'Sala preexistente legítima sem campos desconhecidos — publica
   () => ready({ ply: 2, turnStartedAt: NOW - 1000, budgetWhite: 590000, budgetBlack: 590000 }),
   n => advanceMove(n, 3, 'black'), 'W');
 
-// ST-12D (remoção administrativa) não é simulável pelo interpretador local: o
-// próprio .write da raiz só permite exclusão por quem criou a sala enquanto
-// status == 'waiting'. Ver nota dedicada no relatório.
+// ST-12D requer validação administrativa separada, pois o interpretador local não a simula.
 
 // ---------- cenários adicionais solicitados ----------
 
@@ -281,8 +274,7 @@ console.log(`\n${failures === 0 ? 'TODOS OS CENÁRIOS ST-01..ST-20 (exceto ST-12
 console.log('ST-12D (remoção administrativa) não é simulável por este interpretador — ver FASE1-SCHEMA-CLOSURE.md.');
 process.exitCode = failures === 0 ? 0 : 1;
 
-// Fase 2A: usa as mesmas expressões literais de .write/.validate, comparando
-// a fixture da Fase 1 com o candidato. Não altera a matriz histórica ST.
+// Fase 2A compara as expressões de regras sem alterar a matriz histórica ST.
 const phase1=JSON.parse(fs.readFileSync(path.join(__dirname,'../audit-emulator/fixtures/database.rules.phase1.json'),'utf8')).rules.rooms.$roomId;
 let phase2Failures=0;
 const phase2Cases=[

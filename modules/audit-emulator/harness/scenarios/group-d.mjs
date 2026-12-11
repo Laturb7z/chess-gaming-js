@@ -1,7 +1,4 @@
-// Grupo D: compatibilidade e recuperação seletiva de dados legados sintéticos no Firebase Emulator.
-// As operações administrativas simulam infraestrutura de migração, não ações autorizadas a jogadores.
-// Os demais fluxos utilizam clientes autenticados sujeitos às regras do Emulator.
-// O histórico da Fase 1 registra as limitações iniciais; as execuções posteriores estão documentadas em modules/README.md.
+// Grupo D: recuperação de dados legados sintéticos; operações administrativas não representam permissões de jogadores.
 
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';

@@ -457,7 +457,8 @@ button:focus-visible {
   box-sizing: border-box;
 }
 
-.game-controls button {
+.game-controls button,
+#online-confirmation-retry {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -479,7 +480,8 @@ button:focus-visible {
   font-size: 14px;
 }
 
-.game-controls button:hover:not(:disabled) {
+.game-controls button:hover:not(:disabled),
+#online-confirmation-retry:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
@@ -490,6 +492,17 @@ button:focus-visible {
 .game-controls button:disabled {
   opacity: .4;
   cursor: not-allowed;
+}
+
+#online-confirmation-status {
+  margin: 0;
+  color: var(--wood-frame);
+  text-align: center;
+  font-size: 13px;
+}
+
+#online-confirmation-retry {
+  flex: none;
 }
 
 /* MODAIS E RESULTADOS */
