@@ -194,8 +194,34 @@ export async function runScenarios({pair,record,adminInvalidState}){
   evidence.cases=[];
   for(const c of cases){const q=await pair({chess960:c.chess960});try{
    const {a,b,read,code}=q;stage=c.name+'-setup';
-   if(c.chess960){const r=await read();assert.equal(r.variant,'chess960');assert.equal(r.chess960Position,518);}
-   for(const [i,m] of c.moves.entries()){stage=c.name+'-ply-'+(i+1);await move(i%2?b:a,m.slice(0,2),m.slice(2));await until(async()=> (await read()).match?.ply===i+1);await until(async()=>isDeepStrictEqual(await board(a),await board(b)));}
+   const received=async(p,ply,anchor)=>(await diagnostics(p)).some(e=>e.event==='receive-state'&&e.roomCode===code&&e.round===0&&e.ply===ply&&e.turnStartedAt===anchor);
+   const cell=s=>a.locator(`#chessboard [data-row="${8-Number(s[1])}"][data-col="${s.charCodeAt(0)-97}"]`).first();
+   const summarize=r=>({status:r?.status??null,round:r?.round??null,ply:r?.match?.ply??null,turn:r?.match?.turn??null,anchor:r?.match?.turnStartedAt??null,outcome:r?.outcome?.type??null});
+   const zero=await until(async()=>{const r=await read();return r?.status==='ready'&&r.round===0&&r.match?.ply===0&&r.match.turn==='white'&&!r.outcome?r:null;});
+   assert.equal(zero.match.turnStartedAt,0);
+   if(c.chess960){assert.equal(zero.variant,'chess960');assert.equal(zero.chess960Position,518);}
+   stage=c.name+'-initial-ui';await Promise.all([a,b].map(p=>p.locator('#chessboard').waitFor({state:'visible',timeout:20000})));
+   await until(async()=>{const x=await board(a);return x.length===32&&isDeepStrictEqual(x,await board(b));});
+   await until(async()=>await received(a,0,0)&&await received(b,0,0));
+   const initialBoard=await board(a),first=c.moves[0],source=cell(first.slice(0,2)).locator('.chess-piece.white'),selected=()=>cell(first.slice(0,2)).locator('.chess-piece.selected').count();
+   // O destino só pode ser acionado após a confirmação da âncora inicial.
+   stage=c.name+'-first-contact';await source.click();
+   stage=c.name+'-clock-anchor';const started=await until(async()=>{const r=await read();return r?.status==='ready'&&r.match?.ply===0&&r.match.turnStartedAt>0&&!r.outcome?r:null;});
+   await until(async()=>await received(a,0,started.match.turnStartedAt)&&await received(b,0,started.match.turnStartedAt));
+   await until(async()=>await a.locator('#white-clock.active').count()===1&&await b.locator('#white-clock.active').count()===1);
+   stage=c.name+'-first-selection';if(!await selected()){
+    assert.equal((await read()).match.ply,0);assert.deepEqual(await board(a),initialBoard);
+    assert(!(await diagnostics(a)).some(e=>e.event==='publish-start'&&e.roomCode===code&&e.nextPly===1));
+    await source.click();
+   }
+   await until(async()=>await selected()===1);
+   for(const [i,m] of c.moves.entries()){
+    const mover=i%2?b:a,receiver=i%2?a:b,ply=i+1;
+    stage=c.name+'-ply-'+ply+'-input';if(i===0)await cell(m.slice(2)).click();else await move(mover,m.slice(0,2),m.slice(2));
+    stage=c.name+'-ply-'+ply+'-remote';const committed=await until(async()=>{const r=await read();evidence.lastSetupRemote=summarize(r);return r.match?.ply===ply?r:null;});
+    stage=c.name+'-ply-'+ply+'-publication';await until(async()=> (await diagnostics(mover)).some(e=>e.event==='publish-end'&&e.roomCode===code&&e.round===0&&e.nextPly===ply&&e.classification==='committed'));
+    stage=c.name+'-ply-'+ply+'-sync';await until(async()=>await received(receiver,ply,committed.match.turnStartedAt)&&isDeepStrictEqual(await board(a),await board(b)));
+   }
    const initial=await read(),confirmed=await board(b),mark=(await diagnostics(b)).length;assert.equal(initial.match.turn,'black');
    stage=c.name+'-reject';await sleep(7000);await shim(b,'auditArmRejection','/rooms/'+code);await shim(b,'auditOffset',-6000);await move(b,c.reject.slice(0,2),c.reject.slice(2));await until(async()=> (await shim(b,'auditRejectionStatus'))?.arrived);assert.deepEqual((await read()).match,initial.match);
    await shim(b,'auditOffset',null);await shim(b,'auditArmRead','/rooms/'+code);await shim(b,'auditReleaseRejection');await until(async()=> (await shim(b,'auditReadStatus'))?.arrived);assert((await diagnostics(b)).slice(mark).some(e=>e.event==='reconciliation-blocked-ui'&&e.kind==='reconciliando'));
@@ -204,6 +230,16 @@ export async function runScenarios({pair,record,adminInvalidState}){
    stage=c.name+'-recover';await shim(b,'auditReleaseRead');await until(async()=> (await diagnostics(b)).slice(mark).some(e=>e.event==='reconciliation-recovered-ui'));await until(async()=>isDeepStrictEqual(await board(b),confirmed));
    stage=c.name+'-positive';await move(b,c.special.slice(0,2),c.special.slice(2));if(c.name==='promotion'){await b.locator('#promotion-overlay').waitFor({state:'visible'});await b.locator('[data-promotion="Queen"]').click();}
    const final=await until(async()=>{const r=await read();return r.match?.ply===initial.match.ply+1?r:null;});const san=final.match.state.moveHistory.at(-1).san;assert.match(san,c.name==='promotion'?/=Q/:/^O-O[+#]?$/);await until(async()=>isDeepStrictEqual(await board(a),await board(b)));evidence.cases.push({name:c.name,blocked:true,positiveSAN:san,ply:final.match.ply});
+  }catch(error){
+   // Registra apenas estado e eventos sanitizados do caso que falhou.
+   evidence.failedCase=c.name;evidence.clients=[];
+   try{const r=await q.read();evidence.lastRemote={status:r?.status??null,round:r?.round??null,ply:r?.match?.ply??null,turn:r?.match?.turn??null,anchor:r?.match?.turnStartedAt??null,outcome:r?.outcome?.type??null};}catch{evidence.remoteUnavailable=true;}
+   for(const [side,p] of [['white',q.a],['black',q.b]]){
+    const row={side};evidence.clients.push(row);
+    try{row.history=await history(p);row.pieces=(await board(p)).length;row.activeClock=await p.locator('#white-clock.active').count()?'white':await p.locator('#black-clock.active').count()?'black':null;}catch{row.uiUnavailable=true;}
+    try{row.events=(await diagnostics(p)).filter(e=>e.roomCode===q.code&&['receive-state','publish-start','publish-end','publish-error','connection-state'].includes(e.event)).slice(-20).map(e=>({event:e.event,ply:e.ply,nextPly:e.nextPly,round:e.round,turnStartedAt:e.turnStartedAt,classification:e.classification,connected:e.connected}));}catch{row.diagnosticsUnavailable=true;}
+   }
+   throw error;
   }finally{await q.close();}}
   return evidence;
  });
