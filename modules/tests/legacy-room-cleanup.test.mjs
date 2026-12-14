@@ -105,7 +105,11 @@ test('inspeção remota usa somente GET autenticado e retorna contagens sem dado
     assert.equal(opts.redirect, 'error');
     return new Response(JSON.stringify({ ABC123: waiting(), DEF456: { ...waiting(), status: 'ready' }, GHI789: {} }));
   } });
-  assert.deepEqual(report, { days: 7, total: 3, keep: 1, review: 1, candidate: 1 });
+  assert.deepEqual(report, { days: 7, total: 3, keep: 1, review: 1, candidate: 1, byReason: [
+    { kind: 'candidate', reason: 'sala em espera expirada', count: 1 },
+    { kind: 'keep', reason: 'partida ativa ou recuperável', count: 1 },
+    { kind: 'review', reason: 'presença ou sessões sem comprovação', count: 1 }
+  ] });
 });
 
 test('inspeção remota sem token ou prazo válido não consulta o banco', async () => {
@@ -129,4 +133,27 @@ test('produção não aceita flags de remoção, origem alternativa ou seleção
     assert.equal(child.status, 1);
     assert.match(child.stderr, /Produção permite somente inspeção/);
   }
+});
+
+
+test('relatório remoto agrupa motivos sem expor identificadores ou campos recebidos', async () => {
+  const room = { ...waiting(), extraSecret: 'private-data' };
+  const rooms = { ABC123: room, DEF456: room, GHI789: { ...waiting(), status: 'ready' }, JKL012: waiting() };
+  const report = await inspectProduction('synthetic-token', { now, fetchImpl: async () => new Response(JSON.stringify(rooms)) });
+  assert.equal(report.total, 4);
+  assert.equal(report.byReason.reduce((sum, entry) => sum + entry.count, 0), report.total);
+  assert.deepEqual(report.byReason.filter(entry => entry.kind === 'review'), [
+    { kind: 'review', reason: 'campos fora do schema atual', count: 2 }
+  ]);
+  for (const kind of ['keep', 'review', 'candidate']) {
+    assert.equal(report.byReason.filter(entry => entry.kind === kind).reduce((sum, entry) => sum + entry.count, 0), report[kind]);
+  }
+  for (const secret of [...Object.keys(rooms), 'extraSecret', 'private-data', 'synthetic-token', white]) {
+    assert.ok(!JSON.stringify(report).includes(secret));
+  }
+});
+
+test('relatório remoto de coleção vazia não inventa motivos', async () => {
+  const report = await inspectProduction('synthetic-token', { now, fetchImpl: async () => new Response('null') });
+  assert.deepEqual(report, { days: 7, total: 0, keep: 0, review: 0, candidate: 0, byReason: [] });
 });

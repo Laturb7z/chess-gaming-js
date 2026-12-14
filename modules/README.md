@@ -230,7 +230,7 @@ A auditoria final registrou 175/175 resultados aprovados, sendo 45 de navegador 
 | Suíte rápida | Aprovada, código de saída 0 |
 | Confirmação terminal | 28/28 |
 | Infraestrutura de navegador — testes unitários | 28/28 |
-| Manutenção de salas — testes locais | 16/16 |
+| Manutenção de salas — testes locais | 18/18 |
 | Perft clássico e Chess960 | 12/12 |
 | Partidas simuladas | 420 |
 | Sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
@@ -321,7 +321,7 @@ Não use backups antigos para substituir a coleção atual. A exclusão em produ
 
 ### Manutenção automatizada
 
-O workflow [rooms/cleanup](../.github/workflows/rooms-cleanup.yml) executa testes locais diariamente e pode inspecionar as salas de produção às 06:17 UTC (03:17 em Recife), na branch `main`. O relatório contém apenas contagens, sem códigos de salas ou dados dos jogadores. A inspeção remota fica desabilitada até a configuração explícita.
+O workflow [rooms/cleanup](../.github/workflows/rooms-cleanup.yml) executa testes locais diariamente e pode inspecionar as salas de produção às 06:17 UTC (03:17 em Recife), na branch `main`. O relatório contém contagens por categoria e motivo, sem códigos de salas ou dados dos jogadores. A inspeção remota fica desabilitada até a configuração explícita.
 
 A execução manual no modo `emulator` valida a classificação, o backup, a exclusão condicional e a preservação de uma sala alterada durante a operação. O Emulator deve estar vazio e é descartado após a execução. Para executar localmente:
 
@@ -337,7 +337,7 @@ Antes de ativar a inspeção remota:
 3. Em Settings → Secrets and variables → Actions → Variables, configure `ROOMS_WIF_PROVIDER` (identificador completo do provider) e `ROOMS_SERVICE_ACCOUNT` (e-mail da conta de serviço). Defina `ROOMS_INSPECTION_ENABLED=true` somente após validar a configuração.
 4. Execute manualmente o modo `inspect` na `main` e confira o resumo da Action. Para suspender a inspeção, altere `ROOMS_INSPECTION_ENABLED` para `false`.
 
-Não são necessárias chaves JSON permanentes. A inspeção usa um token OAuth temporário e uma leitura HTTPS da coleção `rooms/`, sem alterações no banco. A validação no Emulator real e a autenticação em produção ainda precisam ser confirmadas. A exclusão automática em produção permanece desabilitada e exige uma etapa separada de validação.
+Não são necessárias chaves JSON permanentes. A inspeção usa um token OAuth temporário e uma leitura HTTPS da coleção `rooms/`, sem alterações no banco. A manutenção no Emulator foi validada em teste local e a autenticação de produção foi confirmada por inspeção somente leitura no GitHub Actions. A exclusão automática em produção permanece desabilitada e exige uma etapa separada de validação.
 
 ## Integridade do build
 

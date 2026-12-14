@@ -113,8 +113,16 @@ export async function inspectProduction(token, { days = DEFAULT_DAYS, now = Date
   try { report = inspectRooms(await response.json(), { now, days }); }
   catch { throw new Error('Resposta inválida na inspeção remota.'); }
   const counts = { keep: 0, review: 0, candidate: 0 };
-  for (const item of report) counts[item.kind]++;
-  return { days, total: report.length, ...counts };
+  const reasons = new Map();
+  for (const { kind, reason } of report) {
+    counts[kind]++;
+    const key = `${kind}:${reason}`;
+    const entry = reasons.get(key) ?? { kind, reason, count: 0 };
+    entry.count++;
+    reasons.set(key, entry);
+  }
+  const byReason = [...reasons.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.reason.localeCompare(b.reason));
+  return { days, total: report.length, ...counts, byReason };
 }
 
 // A URL e o namespace são fixos; não há caminho para escrita em produção.
@@ -200,6 +208,8 @@ async function main() {
     const report = await inspectProduction(process.env.ROOMS_ACCESS_TOKEN, { days });
     console.log(`Inspeção remota — ${report.days} dias de inatividade.`);
     console.log(`Total: ${report.total} | Preservar: ${report.keep} | Revisar: ${report.review} | Candidatas: ${report.candidate}`);
+    const labels = { keep: 'Preservar', review: 'Revisar', candidate: 'Candidatas' };
+    for (const { kind, reason, count } of report.byReason) console.log(`${labels[kind]} — ${reason}: ${count}`);
     console.log('Somente leitura. Nenhuma alteração realizada.');
     return;
   }
