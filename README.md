@@ -28,7 +28,7 @@ Uma divergência confirmada invalida a partida apenas no cliente afetado. A saí
 
 Os diálogos de invalidação e abandono foram testados em navegador real. Os testes de segurança em produção registraram a rejeição de escritas indevidas pelas regras do Firebase.
 
-A auditoria final registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
+A auditoria anterior à correção da presença na saída voluntária registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
 Os resultados completos, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md). As alterações da versão estão no [CHANGELOG](CHANGELOG.md).
 

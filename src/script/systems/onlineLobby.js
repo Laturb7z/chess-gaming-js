@@ -8,7 +8,7 @@ import { firebaseConfig } from './firebaseConfig.js';
 import { decideReconciliation } from './onlineReconciliation.js';
 
 // Identifica módulos de builds diferentes; não autentica clientes.
-export const BUILD_FINGERPRINT = 'c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785';
+export const BUILD_FINGERPRINT = '7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
@@ -1895,58 +1895,9 @@ export function setupOnlineLobby(callbacks = {}) {
         `rooms/${id}`
       );
       
-      await svc.db.runTransaction(path, data => {
-        if (!data) return;
-        const players = { ...(data.players || {}) };
-        const side = ['white', 'black'].find(color => isOwnPlayer(players[color], uid));
-        if (!side) return;
-        
-        if (data.status === 'waiting') {
-          if (side === data.creatorSide) return null;
-          
-          return {
-            ...data,
-            players: {
-              ...players,
-              [side]: {
-                ...players[side],
-                connected: false
-              }
-            },
-            presence: {
-              ...data.presence,
-              [sessionId]: false
-            },
-            disconnectedAt: {
-              ...data.disconnectedAt,
-              [sessionId]: svc.db.serverTimestamp()
-            }
-          };
-        }
-        
-        // Timeout tem prioridade sobre saída voluntária após expiração.
-        const deferred = buildDeferredTimeout(data, uid);
-        if (deferred?.terminal === true && deferred.status === 'interrupted') return deferred;
-        const expiredTimeout = !data.outcome ? computeExpiredTimeoutOutcome(data) : null;
-        const rejoinable = expiredTimeout ? true :
-          isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
-        players[side] = { ...players[side], connected: false };
-        return {
-          ...data,
-          players,
-          outcome: expiredTimeout || (rejoinable ? (data.outcome || null) : departureResult(data, side)),
-          rejoinable,
-          terminal: !rejoinable,
-          status: ['reconnect-declined', 'reconnect-failed'].includes(data.status) ?
-            data.status : 'interrupted',
-          reconnect: null,
-          interruptedBy: side,
-          departureKind: 'left',
-          interruptedAt: Date.now(),
-          drawOffer: null,
-          rematchOffer: null
-        };
-      }, { applyLocally: false });
+      await svc.db.runTransaction(path, data =>
+        buildVoluntaryDeparture(data, uid, sessionId, svc.db.serverTimestamp()),
+        { applyLocally: false });
       
       clearWaitingSession(id);
       await stopPresence();
@@ -1994,6 +1945,44 @@ export function confirmedVoluntaryDeparture(data, ownSide, observedRound) {
   const ply = data.match?.ply ?? 0;
   if (!Number.isSafeInteger(ply) || ply < 0 || (data.match && (data.match.round ?? 0) !== observedRound)) return false;
   return data.outcome.type === (ply > 0 ? 'abandon' : 'abort');
+}
+
+// Registra a baixa da própria sessão junto ao encerramento da sala.
+export function buildVoluntaryDeparture(data, uid, ownSessionId, disconnectedAt) {
+  if (!data || !uid || !ownSessionId) return;
+  const players = { ...(data.players || {}) };
+  const side = ['white', 'black'].find(color =>
+    players[color]?.uid === uid && players[color]?.sessionId === ownSessionId);
+  if (!side) return;
+  if (data.status === 'waiting' && side === data.creatorSide) return null;
+
+  players[side] = { ...players[side], connected: false };
+  const presence = { ...data.presence, [ownSessionId]: false };
+  const disconnections = { ...data.disconnectedAt, [ownSessionId]: disconnectedAt };
+  const departure = { players, presence, disconnectedAt: disconnections };
+  if (data.status === 'waiting') return { ...data, ...departure };
+
+  // Preserva a decisão anterior de timeout, inclusive na resolução tardia.
+  const deferred = buildDeferredTimeout(data, uid);
+  if (deferred?.terminal === true && deferred.status === 'interrupted') return { ...deferred, ...departure };
+  const expiredTimeout = !data.outcome ? computeExpiredTimeoutOutcome(data) : null;
+  const rejoinable = expiredTimeout ? true :
+    isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
+  return {
+    ...data,
+    ...departure,
+    outcome: expiredTimeout || (rejoinable ? (data.outcome || null) : departureResult(data, side)),
+    rejoinable,
+    terminal: !rejoinable,
+    status: ['reconnect-declined', 'reconnect-failed'].includes(data.status) ?
+      data.status : 'interrupted',
+    reconnect: null,
+    interruptedBy: side,
+    departureKind: 'left',
+    interruptedAt: Date.now(),
+    drawOffer: null,
+    rematchOffer: null
+  };
 }
 
 // Define o resultado de uma saída conforme a existência de lances na partida

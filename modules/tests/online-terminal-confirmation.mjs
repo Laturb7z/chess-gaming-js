@@ -404,3 +404,71 @@ test('ações finais ocultam revanche no abandono explícito e mantêm retorno a
   assert.equal(restartGameBtn.hidden, false);
   assert.equal(restartGameLabel.textContent, 'Revanche');
 });
+
+// A saída atualiza apenas a presença da sessão autenticada na transação.
+test('saída voluntária registra presença e desconexão sem alterar o adversário ou a partida', async () => {
+  const { buildVoluntaryDeparture } = await import('../../src/script/systems/onlineLobby.js');
+  const timestamp = { '.sv': 'timestamp' };
+  for (const side of ['white', 'black']) {
+    const other = side === 'white' ? 'black' : 'white';
+    for (const ply of [0, 2]) {
+      const data = room();
+      delete data.outcome;
+      data.match.ply = ply;
+      data.presence = { 'white-session': true, 'black-session': true };
+      data.disconnectedAt = { [data.players[other].sessionId]: 123 };
+      const before = structuredClone(data);
+      const next = buildVoluntaryDeparture(data, data.players[side].uid, data.players[side].sessionId, timestamp);
+      assert.deepEqual(data, before);
+      assert.deepEqual(next.match, before.match);
+      assert.equal(next.players[side].connected, false);
+      assert.deepEqual(next.players[other], before.players[other]);
+      assert.equal(next.presence[data.players[side].sessionId], false);
+      assert.equal(next.presence[data.players[other].sessionId], true);
+      assert.equal(next.disconnectedAt[data.players[side].sessionId], timestamp);
+      assert.equal(next.disconnectedAt[data.players[other].sessionId], 123);
+      assert.deepEqual(next.outcome, { type: ply ? 'abandon' : 'abort', loser: side });
+      assert.equal(next.departureKind, 'left');
+      assert.equal(next.terminal, true);
+      assert.equal(next.rejoinable, false);
+    }
+  }
+});
+
+test('saída mantém resultados anteriores, prioridade do timeout e rejeita sessão obsoleta', async () => {
+  const { buildVoluntaryDeparture } = await import('../../src/script/systems/onlineLobby.js');
+  const data = room();
+  const id = data.players.white.sessionId;
+  const uid = data.players.white.uid;
+  const at = Date.now();
+  assert.equal(buildVoluntaryDeparture(data, uid, 'outra-sessao', at), undefined);
+  assert.equal(buildVoluntaryDeparture(data, 'outro-uid', id, at), undefined);
+  for (const outcome of [{ type: 'draw' }, { type: 'resign', loser: 'black' }, { type: 'timeout', loser: 'black' }]) {
+    const next = buildVoluntaryDeparture({ ...data, outcome }, uid, id, at);
+    assert.deepEqual(next.outcome, outcome);
+    assert.equal(next.rejoinable, true);
+    assert.equal(next.presence[id], false);
+  }
+  const expired = { ...data, outcome: null, match: { ...data.match, turn: 'black', turnStartedAt: at - 10000, budgetBlack: 1000 } };
+  const result = buildVoluntaryDeparture(expired, uid, id, at);
+  assert.deepEqual(result.outcome, { type: 'timeout', loser: 'black' });
+  assert.equal(result.presence[id], false);
+  const absent = buildVoluntaryDeparture({ ...expired, presence: { 'white-session': false, 'black-session': false } }, uid, id, at);
+  assert.equal(absent.terminal, true);
+  assert.equal(absent.rejoinable, false);
+  assert.deepEqual(absent.outcome, result.outcome);
+  assert.equal(absent.disconnectedAt[id], at);
+});
+
+test('saída de sala em espera conserva a remoção pelo criador e a baixa do visitante', async () => {
+  const { buildVoluntaryDeparture } = await import('../../src/script/systems/onlineLobby.js');
+  const data = { ...room(), status: 'waiting', creatorSide: 'white', match: null, outcome: null, presence: { 'white-session': true, 'black-session': true } };
+  assert.equal(buildVoluntaryDeparture(data, 'white-user', 'white-session', 1234), null);
+  const next = buildVoluntaryDeparture(data, 'black-user', 'black-session', 1234);
+  assert.equal(next.status, 'waiting');
+  assert.equal(next.players.black.connected, false);
+  assert.equal(next.presence['white-session'], true);
+  assert.equal(next.presence['black-session'], false);
+  assert.equal(next.disconnectedAt['black-session'], 1234);
+  assert.equal(next.outcome, null);
+});

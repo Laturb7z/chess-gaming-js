@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { buildVoluntaryDeparture } from '../../src/script/systems/onlineLobby.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RULES = JSON.parse(
@@ -376,6 +377,28 @@ const firstMove = n => {
 T(A, 'Primeiro lance sem início confirmado', paused, firstMove, 'W');
 T(L, 'Primeiro lance após início confirmado', () => ready({ply:0, turnStartedAt:NOW-1000, budgetWhite:600000, budgetBlack:600000}), firstMove, 'W');
 T(A, 'Não pode criar partida diretamente no ply 1', () => {const d=paused(); delete d.match; return d;}, n => {n.match=paused().match; firstMove(n); n.match.budgetWhite=600000;}, 'W');
+// Verifica a transação de saída com o mesmo construtor utilizado pelo lobby.
+{
+  const previousNow = NOW;
+  NOW = Date.now() + 1000;
+  for (const [side, uid, session] of [['white', 'W', SW], ['black', 'B', SB]]) {
+    for (const ply of [0, 2]) {
+      T(L, `Saída voluntária ${side}, ply ${ply}: baixa da própria presença`,
+        () => ready({ ply, turnStartedAt: ply ? NOW - 2000 : 0 }),
+        n => buildVoluntaryDeparture(n, uid, session, NOW), uid);
+    }
+    T(L, `Saída após resultado confirmado ${side}: preserva resultado`,
+      () => ({ ...ready({ turnStartedAt: NOW - 2000 }), outcome: { type: 'draw' } }),
+      n => buildVoluntaryDeparture(n, uid, session, NOW), uid);
+    T(L, `Saída com relógio expirado ${side}: preserva prioridade do timeout`,
+      () => ready({ turnStartedAt: NOW - 600000, budgetWhite: 5000 }),
+      n => buildVoluntaryDeparture(n, uid, session, NOW), uid);
+    T(L, `Saída após baixa das duas presenças ${side}: timeout tardio`,
+      () => { const d = ready({ turnStartedAt: NOW - 600000, budgetWhite: 5000 }); d.presence[SW] = false; d.presence[SB] = false; return d; },
+      n => buildVoluntaryDeparture(n, uid, session, NOW), uid);
+  }
+  NOW = previousNow;
+}
 const pad = (s, n) => s.length >= n ? s : s + ' '.repeat(n - s.length);
 let failures = 0;
 for (const k of [L, A]) {

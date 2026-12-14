@@ -37,7 +37,7 @@ O teste original de segurança foi repetido em produção, com escrita indevida 
 
 A investigação inicial registrou 8/8 verificações sintéticas e 8/8 verificações REST no Emulator. Os testes de confirmação terminal também cobrem o tratamento da saída, a confirmação do resultado e as ações do painel.
 
-A auditoria final de navegador e a auditoria integrada foram aprovadas. Os dados estão disponíveis na seção [Resultados](#resultados).
+A auditoria de navegador e a auditoria integrada da revisão anterior foram aprovadas. A correção da presença na saída voluntária requer nova execução. Os dados estão na seção [Resultados](#resultados).
 
 A comparação de observações terminais locais e a correlação de identidade na classificação de divergências possuem limitações conhecidas.
 
@@ -174,7 +174,7 @@ As letras identificam os grupos de testes e os números identificam os casos. `p
 | `C5-promotion-castling` | Bloqueio e controle positivo de promoção e roques clássico/Chess960 |
 | `C6-rematch` | Revanche com nova rodada e preservação do arquivo anterior |
 | `C6-stale-round` | Snapshot de rodada anterior não produz efeitos |
-| `C6-stale-room` | Callback de sala anterior não produz efeitos |
+| `C6-stale-room` | Callback de sala anterior não produz efeitos; baixa da presença na saída voluntária |
 | `C6-stale-publication` | Resposta obsoleta de reconciliação não afeta a nova sala após transição de contexto controlada |
 
 ### D — resultados, exportação, convergência e idempotência no navegador
@@ -217,7 +217,7 @@ As letras identificam os grupos de testes e os números identificam os casos. `p
 
 ## Resultados
 
-A auditoria final registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
+A auditoria da revisão anterior registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
 | Verificação | Resultado |
 | --- | --- |
@@ -228,14 +228,14 @@ A auditoria final registrou 175/175 resultados aprovados, sendo 45 de navegador 
 | Integrada — Fase 2B | 42/42, código de saída 0 |
 | **Total consolidado** | **175/175** |
 | Suíte rápida | Aprovada, código de saída 0 |
-| Confirmação terminal | 28/28 |
+| Confirmação terminal e saída voluntária (build atual) | 31/31 |
 | Infraestrutura de navegador — testes unitários | 28/28 |
 | Manutenção de salas — testes locais | 18/18 |
 | Perft clássico e Chess960 | 12/12 |
 | Partidas simuladas | 420 |
 | Sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
 | Suíte estendida — revisão anterior | Aprovada, código de saída 0 |
-| Suíte estendida — pacote final | Revalidação parcial por limite de tempo |
+| Suíte estendida — revisão anterior | Última revalidação parcial por limite de tempo |
 | Revalidação integrada no Termux | 42/42 |
 | Validação pós-implantação | 9/9 escritas indevidas rejeitadas em produção |
 
@@ -245,17 +245,23 @@ Na última execução da suíte estendida, os testes perft e a validação dos s
 
 ### Evidências
 
-Os artifacts correspondem à auditoria final, incluindo os ajustes dos cenários D5, C6 e C5.
+Os artifacts correspondem à auditoria anterior à correção da presença na saída voluntária, incluindo os ajustes dos cenários D5, C6 e C5.
 
 - [browser-audit-test.zip](audit-emulator/browser/evidence/browser-audit-test.zip): 45 resultados aprovados, sem resultados ausentes, duplicados ou inesperados. PB05 e PB06 foram aprovados nas execuções complementares.
 - [integrated-audit-test.zip](audit-emulator/evidence/integrated-audit-test.zip): 130 resultados aprovados nos grupos A–F. Os quatro conjuntos de regras terminaram com código de saída 0. P08 e P10 passaram com os emuladores ativos.
 
-O artifact de navegador corresponde ao fingerprint final e ao hash das regras da Fase 2B.
+O artifact de navegador corresponde ao fingerprint anterior abaixo e ao hash das regras da Fase 2B. O novo build precisa ser revalidado.
 
-**BUILD_FINGERPRINT:**
+**BUILD_FINGERPRINT das evidências anteriores:**
 
 ```
 c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785
+```
+
+**BUILD_FINGERPRINT atual (auditoria pendente):**
+
+```
+7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112
 ```
 
 **SHA-256 das regras Firebase:**

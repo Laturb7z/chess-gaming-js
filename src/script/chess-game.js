@@ -3,7 +3,7 @@
 // Chess Gaming JS v1.1.1
 
 // Identificação do build efetivamente carregado pelo navegador.
-export const BUILD_FINGERPRINT = 'c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785';
+export const BUILD_FINGERPRINT = '7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112';
 
 import { expandOnlineTimeline, BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";

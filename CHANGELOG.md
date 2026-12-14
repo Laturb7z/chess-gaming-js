@@ -23,17 +23,18 @@
 - Invalidação local de resultados divergentes, sem registro de resultados provisórios
 - Correção do AbortError após leituras REST concluídas, mantendo o timeout
 - Retorno ao menu após invalidação. Vitória por abandono para o adversário após saída confirmada e lances jogados, com análise, PGN e sem revanche. Aborto sem resultado antes do primeiro lance
+- Registro da baixa de presença e do horário de desconexão da própria sessão na saída voluntária
 - Endurecimento das regras do Firebase, com restrição dos campos aceitos no controle de tempo, partida, estado e histórico online, além da validação de tipos e limites internos
 - Preservação do relógio autoritativo e da validação independente de lances no cliente
 - Controles de compatibilidade e recuperação seletiva de dados legados sintéticos no Emulator
 
 ### Validação e limitações
 
-- Auditoria final: 175/175 resultados aprovados (45 de navegador e 130 integrados)
+- Auditoria anterior à correção da presença na saída voluntária: 175/175 resultados aprovados (45 de navegador e 130 integrados)
 - Revalidação integrada no Termux: 42/42
 - Testes em produção: 9/9 escritas indevidas rejeitadas
 - Invalidação local, resultados legítimos e abandono testados em navegador real
-- Suíte rápida aprovada: 28/28 testes de confirmação terminal e 28/28 testes unitários de navegador
+- Suíte rápida aprovada: 31/31 testes de confirmação terminal e saída voluntária e 28/28 testes unitários de navegador
 - Suíte estendida aprovada na revisão anterior, com revalidação parcial no pacote final
 - Validação de movimentos em 420 partidas simuladas, com 96.945 sucessores legítimos aceitos e nenhuma rejeição indevida
 - Limitações conhecidas na confirmação terminal e nos testes de reconexão
