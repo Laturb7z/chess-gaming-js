@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 const BOOK_PARTS = 6;
 let bookPromise;
@@ -11,7 +13,6 @@ const EARLY_CASTLING = [
   'r1bqkb1r/2pp1ppp/p1n2n2/1p2p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq',
   'r1bqkb1r/2pp1ppp/p1n2n2/1p2p3/4P3/1B3N2/PPPP1PPP/RNBQ1RK1 b kq'
 ];
-
 
 const positionKey = fen => fen?.trim().split(/\s+/).slice(0, 3).join(' ');
 

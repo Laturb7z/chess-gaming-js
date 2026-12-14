@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Code Made By Laturb7z | Vitor Almeida -->
+<!-- Chess Gaming JS v1.2.0 | By Laturb7z (Vitor Almeida) -->
 <html lang="pt-BR">
 
 <head>
@@ -390,6 +390,8 @@
           <span class="clock-time" id="white-time">10:00</span>
         </div>
       </div>
+      <p id="online-confirmation-status" role="status" aria-live="polite" hidden></p>
+      <button id="online-confirmation-retry" type="button" hidden>Tentar confirmar resultado</button>
       <div class="game-controls" hidden>
         <button id="replay-start-btn" type="button" hidden title="Ir para o início" aria-label="Ir para o início">
           <i class="fa-solid fa-backward-fast"></i>
@@ -547,8 +549,6 @@
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.3/howler.min.js"></script>
   <script type="module" src="src/script/chess-game.js"></script>
-      <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
-<script>eruda.init();</script>
 </body>
 
 </html>

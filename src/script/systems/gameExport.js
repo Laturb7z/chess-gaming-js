@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 import { getChess960CastlingRights } from "../chess960/chess960Fen.js";
 import { getChessCoordinates } from "../utils/additional.js";
@@ -82,7 +84,8 @@ export function createGameExport({ chessboard, getState, getGameHistory }) {
       importedArchive,
       playerNames,
       officialFinalState,
-      gameResult,
+      gameResult: localResult,
+      confirmedPGN,
       gameMode,
       gameRound,
       gameTermination,
@@ -101,7 +104,8 @@ export function createGameExport({ chessboard, getState, getGameHistory }) {
     const gameHistory = getGameHistory();
     const moves = analysisMode && officialFinalState ?
       officialFinalState.moveHistory :
-      gameHistory.getMoveHistory();
+      confirmedPGN ? confirmedPGN.moveHistory : gameHistory.getMoveHistory();
+    const gameResult = confirmedPGN ? (confirmedPGN.gameResult ?? '*') : localResult;
 
     if (moves.length === 0 && gameResult === '*') {
       alert("Faça pelo menos uma jogada antes de exportar.");
@@ -134,7 +138,7 @@ export function createGameExport({ chessboard, getState, getGameHistory }) {
 
     const termination = analysisMode && officialFinalState ?
       (officialFinalState.gameTermination ?? 'Motivo não registrado') :
-      (gameTermination ?? 'Motivo não registrado');
+      (confirmedPGN ? (confirmedPGN.gameTermination ?? 'Partida em andamento') : (gameTermination ?? 'Motivo não registrado'));
 
     const safeTermination = termination
       .replace(/["\\]/g, '')

@@ -1,13 +1,31 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
 
-// Normaliza chaves antigas do xadrez clássico sem alterar os salvamentos
-function normalizePositionKey(key) {
-  try {
-    const state = JSON.parse(key);
-    state.pieces = state.pieces.map(p => ({ ...p, type: p.type.split('-')[0] }));
-    state.castlingRights = state.castlingRights.map((right, i) => right === true ? [7, 0, 7, 0][i] : right);
-    return JSON.stringify(state);
-  } catch { return key; }
+// Chess Gaming JS v1.2.0
+
+// Fingerprint próprio do módulo.
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
+
+// Chave exata, sem hash: tabuleiro, turno, direitos de roque e en passant legal.
+export function compactPositionKey(state) {
+  const board = Array(64).fill('.');
+  const symbols = { Pawn: 'p', Knight: 'n', Bishop: 'b', Rook: 'r', Queen: 'q', King: 'k' };
+  for (const piece of state.pieces) {
+    const symbol = symbols[piece.type.split('-')[0]];
+    const { row, col, color } = piece;
+    if (!symbol || !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || row > 7 || col < 0 || col > 7 ||
+        !['white', 'black'].includes(color) || board[row * 8 + col] !== '.') throw new Error('Posição inválida');
+    board[row * 8 + col] = color === 'white' ? symbol.toUpperCase() : symbol;
+  }
+  if (!['white', 'black'].includes(state.currentPlayer) || !Array.isArray(state.castlingRights) || state.castlingRights.length !== 4 ||
+      !state.castlingRights.every(right => right === false || right === true || (Number.isInteger(right) && right >= 0 && right <= 7)) ||
+      typeof state.enPassant !== 'string' || !/^(-|[0-7],[0-7])$/.test(state.enPassant)) throw new Error('Direitos inválidos');
+  const rights = state.castlingRights.map((right, i) => right === true ? [7, 0, 7, 0][i] : right === false ? '-' : right).join('');
+  return `v2:${board.join('')}:${state.currentPlayer}:${rights}:${state.enPassant}`;
+}
+
+export function normalizePositionKey(key) {
+  if (typeof key === 'string' && key.startsWith('v2:')) return key;
+  try { return compactPositionKey(JSON.parse(key)); } catch { return key; }
 }
 
 // Gerencia todas as regras de empate
@@ -67,7 +85,7 @@ export function createDrawRules({
     return '-';
   }
 
-  // IDENTIFICAÇÃO DA POSIÇÃO: Gera uma chave(key) para identificar e comparar posições do jogo
+  // Gera a chave de identificação da posição.
   function getPositionKey() {
     const pieces = [
       ...getBoard().querySelectorAll(
@@ -101,7 +119,7 @@ export function createDrawRules({
 
     const enPassant = getLegalEnPassantKey();
 
-    return JSON.stringify({
+    return compactPositionKey({
       pieces: pieces.map(p => ({ ...p, type: p.type.split('-')[0] })),
       currentPlayer: getCurrentPlayer(),
       castlingRights,
@@ -109,7 +127,7 @@ export function createDrawRules({
     });
   }
 
-  // CONTAGEM DE REPETIÇÕES: Conta quantas vezes a posição atual ocorreu durante a partida
+  // Conta repetições da posição atual.
   function countPositionRepetitions() {
     const currentPosition = getPositionKey();
 

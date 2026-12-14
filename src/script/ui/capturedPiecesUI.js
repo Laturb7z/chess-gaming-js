@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 // Recebe os dados do histórico, sem modificar o estado da partida
 function renderCapturedPiecesUI(capturedPieces, whiteCaptures, blackCaptures) {
@@ -212,21 +214,21 @@ export function getNearestHistoryMove(moveHistoryList) {
   const moves = moveHistoryList.querySelectorAll(
     '.history-move[data-move-index]'
   );
-  
+
   const center =
     moveHistoryList.getBoundingClientRect().left +
     moveHistoryList.clientWidth / 2;
-  
+
   let nearestIndex = -1;
   let nearestDistance = Infinity;
-  
+
   for (const move of moves) {
     const rect = move.getBoundingClientRect();
-    
+
     const distance = Math.abs(
       rect.left + rect.width / 2 - center
     );
-    
+
     if (distance < nearestDistance) {
       nearestDistance = distance;
       nearestIndex = Number(move.dataset.moveIndex);

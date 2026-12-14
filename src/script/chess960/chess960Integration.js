@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 import { planChess960Castle, applyChess960Castle } from './chess960.js';
 import { createChess960AttackEvaluator } from './chess960Attack.js';
@@ -66,7 +68,7 @@ export function capturedOriginalRookRight(piece, row, variant = 'classic') {
   return `${match[2]}${match[1]}rookMoved`;
 }
 
-// No UCI do Chess960, o roque é representado pela origem do rei e pela origem da torre
+// UCI Chess960 usa origem do rei e da torre.
 export function normalizeChess960UciMove(move, at) {
   if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move)) throw new Error('Lance UCI inválido');
   if (typeof at !== 'function') throw new TypeError('Leitor de tabuleiro obrigatório');

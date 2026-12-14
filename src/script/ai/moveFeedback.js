@@ -1,11 +1,12 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 import {
   getPieceKind,
   getPieceValue,
   getMaterialBalance
 } from './principalVariation.js';
-
 
 const LABELS = Object.freeze({
   brilliant: { symbol: '!!', label: 'Lance brilhante', color: '#35b8d6' },
@@ -37,7 +38,7 @@ export function scoreToWinChance(score) {
   return 1 / (1 + Math.exp(-score.value / 170));
 }
 
-// bestBefore: melhor avaliação antes do lance; playedAfter: avaliação após o lance. Ambas pelas brancas
+// Avaliações antes e depois do lance, pela perspectiva branca.
 export function classifyMove({ bestBefore, playedAfter, color, isBestMove = false } = {}) {
   if (!['white', 'black'].includes(color)) return null;
   const before = scoreToWinChance(bestBefore);
@@ -67,7 +68,7 @@ export function classifyMove({ bestBefore, playedAfter, color, isBestMove = fals
   };
 }
 
-// Brilhante: lance ótimo, peça valiosa capturada em seguida e avaliação ainda favorável
+// Brilhante: lance ótimo, sacrifício aceito e avaliação favorável.
 export function classifyBrilliantSacrifice({ feedback, before, after, reply, beforeScore, replyScore, color } = {}) {
   if (!feedback || !['best', 'great', 'excellent'].includes(feedback.category) ||
     feedback.winChanceLoss > 1.5 || !before?.pieces || !after?.pieces || !reply?.pieces) return feedback;
@@ -110,8 +111,7 @@ export function classifyBrilliantSacrifice({ feedback, before, after, reply, bef
 
   if (materialLoss < 2) return feedback;
 
-
-  // Não considera brilhante um sacrifício realizado quando o jogador já tinha vantagem praticamente decisiva
+  // Exclui sacrifícios brilhantes em vantagem decisiva.
   const previousChance = scoreToWinChance(beforeScore);
 
   if (previousChance === null) return feedback;
@@ -121,7 +121,6 @@ export function classifyBrilliantSacrifice({ feedback, before, after, reply, bef
     1 - previousChance;
 
   if (previousForPlayer >= 0.95) return feedback;
-
 
   // O sacrifício precisa preservar uma avaliação favorável
   const chance = scoreToWinChance(replyScore);
@@ -185,7 +184,6 @@ function isRoutinePawnEscape(before, move, color, notation) {
 
   return attackedByPawn(from) && !attackedByPawn(to);
 }
-
 
 // Reconhece uma escolha crítica confirmada por duas variantes da mesma pesquisa
 export function classifyExcellentMove({ feedback, best, alternative, playedMove, color, before, notation } = {}) {

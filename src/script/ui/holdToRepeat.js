@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 // Repete uma ação enquanto o botão estiver pressionado
 export function enableHoldToRepeat(button, action) {

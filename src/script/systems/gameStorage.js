@@ -1,4 +1,6 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
+
+// Chess Gaming JS v1.2.0
 
 const SAVE_KEY = 'chess-gaming-js:save:v1';
 const DB_NAME = 'chess-gaming-js:active-save';
@@ -95,10 +97,10 @@ function openDB() {
     };
     req.onsuccess = () => {
   const db = req.result;
-  
+
   // Libera a conexão caso outra aba solicite uma atualização
   db.onversionchange = () => db.close();
-  
+
   resolve(db);
 };
 
@@ -215,15 +217,15 @@ let autoSaveStarted = false;
 
 function startAutoSave() {
   if (autoSaveStarted) return;
-  
+
   autoSaveStarted = true;
-  
+
   setInterval(persistGame, 1500);
-  
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) void persistGame();
   });
-  
+
   window.addEventListener('pagehide', () => {
     void persistGame();
   });

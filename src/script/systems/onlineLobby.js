@@ -1,14 +1,232 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
 
-import { runPublicationTransaction } from './onlinePublication.js';
+// Chess Gaming JS v1.2.0
+
+import { runPublicationTransaction, samePublishedState, canRebaseInitialClock } from './onlinePublication.js';
+import { appendCompactOnlineTimeline, expandOnlineTimeline } from './onlineTimeline.js';
 import { firebaseConfig } from './firebaseConfig.js';
+import { decideReconciliation } from './onlineReconciliation.js';
+
+// Identifica módulos de builds diferentes; não autentica clientes.
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
 let servicesPromise = null;
 let serverTimeOffset = 0;
+let offsetUpdatedAt = null;
+let activePublicationCount = 0;
 const PUBLICATION_TIME_MARGIN = 1500;
+const PUBLICATION_RETRY_MARGINS = [2250, 2750];
 export const serverNow = () => Date.now() + serverTimeOffset;
+
+// Geração estável é necessária, mas não prova leitura atual.
+let lastKnownConnected = null;
+let connectionGeneration = 0;
+function noteConnectionState(connected) {
+  if (connected === lastKnownConnected) return;
+  lastKnownConnected = connected;
+  connectionGeneration++;
+}
+const isConnectedNow = () => lastKnownConnected;
+const getConnectionGeneration = () => connectionGeneration;
+
+// Diagnósticos de publicação.
+const PUBLICATION_INSTRUMENTATION = true;
+let publicationInstrumentationSeq = 0;
+
+// Identifica peças nos logs; não é chave de repetição.
+function instrumentPositionFingerprint(state) {
+  if (!state || !Array.isArray(state.pieces)) return null;
+  const summary = state.pieces
+    .map(p => `${p.row ?? p.r},${p.col ?? p.c},${p.type ?? p.piece ?? ''},${p.color ?? ''}`)
+    .sort()
+    .join('|');
+  let hash = 0;
+  for (let i = 0; i < summary.length; i++) {
+    hash = (hash * 31 + summary.charCodeAt(i)) | 0;
+  }
+  return `${state.pieces.length}:${hash}`;
+}
+
+// Logs completos em ambiente local; avisos relevantes em produção.
+const verbosePublicationLogs = typeof location === 'undefined' || ['127.0.0.1', 'localhost'].includes(location.hostname);
+
+export function instrumentLog(event, data) {
+  if (!PUBLICATION_INSTRUMENTATION || (!verbosePublicationLogs && !/error|blocked|invalidate|retry/.test(event))) return;
+  try {
+    const entry = JSON.stringify({ event, timestamp: Date.now(), ...data });
+    console.debug(`[PvP][INSTRUMENT] ${entry}`);
+  } catch {
+    // Instrumentação não deve interromper a partida.
+  }
+}
+
+// Identifica resultados terminais sem confiar no cache do SDK.
+export function terminalRoomKey(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const outcome = data.outcome;
+  const state = data.match?.state;
+  if (!outcome && state?.gameOver !== true) return null;
+  const round = data.round ?? 0;
+  const ply = data.match?.ply ?? null;
+  if (!Number.isSafeInteger(round) || round < 0 ||
+      (data.match && (!Number.isSafeInteger(ply) || ply < 0 || (data.match.round ?? 0) !== round))) return null;
+  const white = data.players?.white;
+  const black = data.players?.black;
+  const isIdentity = value => typeof value === 'string' && value.length > 0;
+  if (!isIdentity(white?.uid) || !isIdentity(black?.uid) || white.uid === black.uid ||
+      !isIdentity(white?.sessionId) || !isIdentity(black?.sessionId)) return null;
+  if (outcome) {
+    if (typeof outcome !== 'object' || Array.isArray(outcome)) return null;
+    const keys = Object.keys(outcome);
+    if (outcome.type === 'draw' ? keys.length !== 1 :
+        !['resign', 'timeout', 'abort', 'abandon'].includes(outcome.type) || keys.length !== 2 ||
+        !['white', 'black'].includes(outcome.loser)) return null;
+    if (!data.match && ['timeout', 'abandon'].includes(outcome.type)) return null;
+  }
+  if (state?.gameOver === true && !['1-0', '0-1', '1/2-1/2'].includes(state.gameResult)) return null;
+  return JSON.stringify([data.createdAt ?? null, round, ply, white.uid, white.sessionId, black.uid, black.sessionId,
+    outcome?.type ?? null, outcome?.loser ?? null, state?.gameOver === true, state?.gameResult ?? null,
+    data.status ?? null, data.departureKind ?? null, data.interruptedBy ?? null]);
+}
+
+const hasTerminalRoom = data => Boolean(data?.outcome || data?.match?.state?.gameOver === true);
+
+// Mesma rodada e os mesmos dois jogadores do eco local; rejeita leitura nula, malformada ou de outro contexto.
+function sameRoomIdentity(data, expected) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || (data.round ?? 0) !== (expected.round ?? 0)) return false;
+  const white = data.players?.white, black = data.players?.black;
+  const ew = expected.players?.white, eb = expected.players?.black;
+  return Boolean(white && black && ew && eb && white.uid === ew.uid && white.sessionId === ew.sessionId &&
+    black.uid === eb.uid && black.sessionId === eb.sessionId);
+}
+
+// Usa a configuração efetiva do SDK, inclusive no Emulator.
+export function terminalReadURL(databaseURL, roomCode) {
+  if (typeof roomCode !== 'string' || !/^[A-Z0-9]{6}$/.test(roomCode)) throw new Error('Sala inválida.');
+  const url = new URL(databaseURL);
+  const local = url.origin === 'http://127.0.0.1:9000' && url.searchParams.get('ns') === 'demo-chess-audit';
+  const production = url.protocol === 'https:' && url.origin === new URL(firebaseConfig.databaseURL).origin && !url.search;
+  if ((!local && !production) || url.username || url.password || url.hash || url.pathname !== '/' ||
+      (local && (url.searchParams.getAll('ns').length !== 1 || [...url.searchParams.keys()].some(k => k !== 'ns')))) {
+    throw new Error('Destino de confirmação inválido.');
+  }
+  url.pathname = `/rooms/${roomCode}.json`;
+  return url;
+}
+
+// Confirma o resultado específico por leitura única, sem fallback para cache.
+export async function confirmTerminalRoom({ databaseURL, roomCode, user, expected, isCurrent,
+  fetchImpl = globalThis.fetch, attempts = 3, timeoutMs = 4000, delays = [400, 1200] }) {
+  const key = terminalRoomKey(expected);
+  const current = () => { try { return isCurrent() === true; } catch { return false; } };
+  if (!key || !user || !['white', 'black'].some(side => expected.players[side]?.uid === user.uid) || !current() ||
+      typeof fetchImpl !== 'function' || !Number.isInteger(attempts) || attempts < 1 || attempts > 5 ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000 ||
+      !Array.isArray(delays) || delays.some(ms => !Number.isInteger(ms) || ms < 0 || ms > 5000)) return null;
+  let hasValidRead = false, lastValidRead = null; // última leitura HTTP válida (200+JSON), mesmo que não bata com o eco local
+  for (let attempt = 0; attempt < attempts && current(); attempt++) {
+    const controller = new AbortController();
+    let timer;
+    let httpOk = false;
+    const started = performance.now();
+    try {
+      const operation = async () => {
+        const url = terminalReadURL(databaseURL, roomCode);
+        const token = await user.getIdToken();
+        if (typeof token !== 'string' || !token || controller.signal.aborted || !current()) return null;
+        url.searchParams.set('auth', token);
+        const response = await fetchImpl(url.href, { method: 'GET', cache: 'no-store', redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal }).catch(() => ({ ok: false, status: 0 }));
+        if (!response.ok || response.status !== 200) return null;
+        httpOk = true;
+        return await response.json();
+      };
+      const deadline = new Promise(resolve => {
+        timer = setTimeout(() => { controller.abort(); resolve(null); }, timeoutMs);
+      });
+      const data = await Promise.race([operation(), deadline]);
+      if (!current()) return null;
+      if (!controller.signal.aborted && performance.now() - started < timeoutMs && httpOk) {
+        const remoteKey = terminalRoomKey(data);
+        if (remoteKey === key) return data;
+        if (sameRoomIdentity(data, expected)) {
+          // Uma leitura incompatível da mesma partida só sinaliza divergência após as tentativas.
+          hasValidRead = true;
+          lastValidRead = data;
+        }
+        // Leitura nula, malformada ou de outra rodada/identidade: não prova nem desmente o candidato, só tenta de novo.
+      }
+    } catch {
+      // Não propaga URL autenticada, credencial ou exceção de transporte.
+    } finally { clearTimeout(timer); }
+    if (attempt + 1 < attempts && current()) await new Promise(resolve => setTimeout(resolve, delays[attempt] ?? 0));
+  }
+  if (!current()) return null;
+  // Classifica a divergência observada, sem confundi-la com indisponibilidade.
+  return hasValidRead ? { diverged: true, data: lastValidRead } : null;
+}
+
+// Mantém somente a confirmação do contexto mais recente e permite nova tentativa.
+export function createTerminalRoomGate({ confirm, apply, pending, diverge = () => {}, isCurrent }) {
+  let ticket = null;
+  let lastTerminal = null; // sobrevive a observações não-terminais, ao contrário do ticket, para comparar com o próximo terminal da mesma rodada
+  let settled = false; // true assim que o terminal da rodada atual já foi confirmado e aplicado; depois disso, nova escrita legítima (ex.: desconexão pós-partida) não é mais tratada como divergência pelo atalho
+  let running = false;
+  let requested = false;
+  const cancel = () => { ticket = null; requested = false; pending('idle'); };
+  const retry = async () => {
+    if (!ticket || !isCurrent()) return;
+    if (running) { requested = true; return; }
+    const request = ticket;
+    running = true;
+    requested = false;
+    pending('confirming');
+    const valid = () => ticket === request && isCurrent();
+    let confirmed = null;
+    try { confirmed = await confirm(request.data, valid); } catch {}
+    running = false;
+    if (!isCurrent()) return;
+    if (valid()) {
+      const matched = confirmed && !confirmed.diverged &&
+        terminalRoomKey(confirmed) === terminalRoomKey(request.data) && terminalRoomKey(confirmed);
+      if (matched) {
+        settled = true;
+        cancel();
+        apply(confirmed);
+      } else if (confirmed && confirmed.diverged) {
+        // Servidor confirmou um estado diferente do eco local: invalida, nunca aplica nenhum dos dois.
+        const localData = request.data;
+        cancel();
+        diverge(localData, confirmed.data);
+      } else pending('unconfirmed');
+    }
+    // Agrupa eventos concorrentes sem criar uma fila ilimitada de leituras.
+    if (ticket && (ticket !== request || requested)) void retry();
+  };
+  const observe = data => {
+    if (!isCurrent()) return;
+    if (!hasTerminalRoom(data)) {
+      // Atualizações não terminais da mesma rodada preservam a confirmação pendente.
+      if (!ticket || (ticket.data.round ?? 0) !== (data.round ?? 0)) cancel();
+      apply(data);
+      return;
+    }
+    // Usa a última observação terminal, não o ticket (que agora sobrevive a eventos não-terminais da mesma rodada).
+    const previous = lastTerminal;
+    const sameRound = previous && (previous.round ?? 0) === (data.round ?? 0);
+    // Compara somente antes de confirmar o encerramento da rodada.
+    const previousKey = sameRound && !settled && terminalRoomKey(previous);
+    const nextKey = terminalRoomKey(data);
+    // O atalho local sinaliza divergência entre observações terminais ainda não confirmadas.
+    if (previousKey && nextKey && previousKey !== nextKey) { cancel(); diverge(previous, data); return; }
+    if (!sameRound) settled = false;
+    lastTerminal = data;
+    ticket = { data };
+    void retry();
+  };
+  return { observe, retry, cancel };
+}
 
 const sessionId = crypto.randomUUID();
 const WAITING_ROOM_TIMEOUT = 5 * 60 * 1000;
@@ -56,13 +274,24 @@ async function services() {
       db.onValue(
         offsetRef,
         snapshot => {
+          const previousOffset = serverTimeOffset;
           serverTimeOffset = Number(snapshot.val()) || 0;
+          offsetUpdatedAt = performance.now();
+          instrumentLog('offset-update', { previousOffset, serverTimeOffset });
           resolve();
         },
         reject
       );
     });
-    
+
+    // Registra o fingerprint e as margens efetivamente utilizados.
+    instrumentLog('diagnostic-init', {
+      buildFingerprint: BUILD_FINGERPRINT,
+      publicationTimeMargin: PUBLICATION_TIME_MARGIN,
+      publicationRetryMargins: PUBLICATION_RETRY_MARGINS,
+      maxPublicationAttempts: 1 + PUBLICATION_RETRY_MARGINS.length
+    });
+
     return {
       auth,
       db,
@@ -195,10 +424,14 @@ function makePlayer(uid, name) {
   };
 }
 
-// Gerencia o lobby, as salas e os eventos das partidas PvP online
+// Uma rodada confirmada não pode regredir.
+export function isObsoleteRoomRound(observedRound, incomingRound) {
+  return Number.isInteger(observedRound) && (incomingRound ?? 0) < observedRound;
+}
+
 export function setupOnlineLobby(callbacks = {}) {
   const {
-    onReady = () => {}, onState = () => {}, onLeave = () => {}, onOpponentLeft = () => {}, onVoluntaryExit = () => {}, onOffer = () => {}, onOutcome = () => {}, onRematch = () => {}, onRound = () => {}, onReconnectPrompt = () => {}, onReconnectWaiting = () => {}, onReconnectFailed = () => {}, onReconnectDeclined = () => {}
+    onReady = () => {}, onState = () => {}, onLeave = () => {}, onOpponentLeft = () => {}, onVoluntaryExit = () => {}, onOffer = () => {}, onOutcome = () => {}, onRematch = () => {}, onRound = () => {}, onReconnectPrompt = () => {}, onReconnectWaiting = () => {}, onReconnectFailed = () => {}, onReconnectDeclined = () => {}, onInvalidate = () => {}
   } = callbacks;
   const close = document.getElementById('close-online-lobby');
   const create = document.getElementById('create-online-room');
@@ -244,6 +477,18 @@ export function setupOnlineLobby(callbacks = {}) {
     colorInputs.forEach(input => { input.disabled = locked; });
   };
   
+  const confirmationStatus = document.getElementById('online-confirmation-status');
+  const confirmationRetry = document.getElementById('online-confirmation-retry');
+  let terminalGate = null;
+  const showConfirmation = phase => {
+    if (confirmationStatus) {
+      confirmationStatus.hidden = phase !== 'unconfirmed';
+      confirmationStatus.textContent = phase === 'unconfirmed' ? 'Resultado ainda não confirmado. Tente novamente ao recuperar a conexão.' : '';
+    }
+    if (confirmationRetry) confirmationRetry.hidden = phase !== 'unconfirmed';
+  };
+  confirmationRetry?.addEventListener('click', () => { void terminalGate?.retry(); });
+
   let presenceUnsubscribe = null;
   let disconnectRegistration = null;
   let presenceGeneration = 0;
@@ -263,7 +508,7 @@ export function setupOnlineLobby(callbacks = {}) {
     }
   }
   
-  /// Inicia o monitoramento de presença do jogador na sala
+  // / Inicia o monitoramento de presença do jogador na sala
   function startPresence(svc, code) {
     const generation = ++presenceGeneration;
     
@@ -282,12 +527,16 @@ export function setupOnlineLobby(callbacks = {}) {
     presenceUnsubscribe = svc.db.onValue(
       connection,
       async snapshot => {
+          noteConnectionState(Boolean(snapshot.val()));
+          instrumentLog('connection-state', { roomCode: code, connected: Boolean(snapshot.val()), connectionGeneration });
           if (
             !snapshot.val() ||
             generation !== presenceGeneration ||
             room !== code
           ) return;
           
+          void terminalGate?.retry();
+
           const registration = svc.db.onDisconnect(path);
           
           try {
@@ -416,8 +665,7 @@ export function setupOnlineLobby(callbacks = {}) {
           };
         }
         
-        // Prioridade: se o lado da vez já esgotou seu tempo antes desta desconexão,
-        // o resultado é timeout (a confirmar pelo servidor), nunca abandono/aborto.
+        // Solicita timeout antes de abandono ou aborto se houver expiração.
         const outcome = computeExpiredTimeoutOutcome(data) || departureResult(data, disconnectedSide);
         
         return {
@@ -593,10 +841,7 @@ export function setupOnlineLobby(callbacks = {}) {
         return { ...current, outcome: { type: 'resign', loser: ownSide }, drawOffer: null };
       }
       if (type === 'timeout') {
-        // Qualquer um dos dois lados pode reivindicar o timeout (inclusive o próprio jogador cujo
-        // relógio zerou, ou o adversário que percebeu a expiração). O cálculo aqui é só uma estimativa
-        // local; a regra do Firebase é quem decide se a expiração realmente ocorreu, usando o `now`
-        // do servidor com tolerância, e rejeita a escrita caso contrário.
+        // Ambos os lados podem solicitar timeout; o servidor valida a expiração.
         const outcome = computeExpiredTimeoutOutcome(current);
         if (!outcome) return;
         return { ...current, outcome, drawOffer: null, rematchOffer: null };
@@ -626,7 +871,8 @@ export function setupOnlineLobby(callbacks = {}) {
     return result.committed;
   }
   
-  async function publishState(state, publishingRound, isCurrent) {
+  // Registra detalhes sem alterar a classificação.
+  async function publishState(state, publishingRound, isCurrent, origin = 'desconhecida', detail = null) {
     if (!room || !ownSide || !activeServices || !Number.isInteger(publishingRound) || !isCurrent()) return 'obsolete';
     const svc = activeServices;
     const code = room;
@@ -634,76 +880,180 @@ export function setupOnlineLobby(callbacks = {}) {
     const uid = svc.authentication.currentUser.uid;
     const path = svc.db.ref(svc.database, `rooms/${code}`);
     const currentOperation = () => isCurrent() && room === code && ownSide === side && activeServices === svc;
+    const readStarted = performance.now();
     const initial = (await svc.db.get(path)).val();
+    const initialReadMs = performance.now() - readStarted;
     if (!currentOperation()) return 'obsolete';
-    
+
     if ((initial?.round || 0) !== publishingRound || !initial || initial.outcome || initial.status !== 'ready' ||
-      !isOwnPlayer(initial.players?.[side], uid)) return 'rejected';
-    
+      !isOwnPlayer(initial.players?.[side], uid)) {
+      if (detail) Object.assign(detail, { cause: 'estado-inicial-invalido', initial, nextPly: state.moveHistory?.length ?? 0, proposedState: state });
+      return 'rejected';
+    }
+
     const nextPly = state.moveHistory?.length ?? 0;
-    
+    const lastMove = state.moveHistory?.at(-1);
+    const move = lastMove?.san || lastMove?.notation || null;
+    let hadRejection = false;
+
+    // Identificação da publicação para diagnóstico.
+    const pubId = PUBLICATION_INSTRUMENTATION ? `pub-${++publicationInstrumentationSeq}` : null;
+    const pubStartedAt = PUBLICATION_INSTRUMENTATION ? Date.now() : 0;
+    let attemptCount = 0;
+    let transactionCount = 0;
+    let lastCallbackAt = null;
+    activePublicationCount++;
+    try {
+    instrumentLog('publish-start', {
+      pubId, roomCode: code, side, origin, move,
+      round: publishingRound, nextPly, localTurn: state.currentPlayer,
+      localPositionKey: instrumentPositionFingerprint(state),
+      previousPublicationState: initial?.match ? {
+        ply: initial.match.ply, turn: initial.match.turn,
+        turnStartedAt: initial.match.turnStartedAt,
+        budgetWhite: initial.match.budgetWhite, budgetBlack: initial.match.budgetBlack
+      } : null,
+      startedAt: pubStartedAt, initialReadMs, activePublicationCount
+    });
+    // --- fim da instrumentação deste trecho ---
+
     let firstAttempt = true;
-    const result = await runPublicationTransaction(
+    let permissionRejected = false;
+    let initialMismatch = false;
+    // Distingue guard estrutural, rejeição e âncora inicial.
+    let lastGuardReason = null;
+    let publicationMargin = PUBLICATION_TIME_MARGIN;
+    let lastTiming = null;
+    let lastProposalAt = null;
+    const publishAttempt = () => {
+      transactionCount++;
+      let callbackCount = 0;
+      return runPublicationTransaction(
       update => svc.db.runTransaction(path, current => {
-        const base = firstAttempt && current === null ? initial : current;
+        attemptCount += 1;
+        callbackCount++;
+        const callbackAt = performance.now();
+        instrumentLog('publish-callback', { pubId, attemptCount, transactionCount, callbackCount,
+          cacheNull: current === null, intervalMs: lastCallbackAt === null ? null : callbackAt - lastCallbackAt });
+        lastCallbackAt = callbackAt;
+        const staleClockStart = canRebaseInitialClock(current, initial, nextPly, firstAttempt);
+        if (staleClockStart) instrumentLog('publish-clock-rebase', {
+          pubId, attemptCount, cachedAnchor: current.match.turnStartedAt,
+          initialAnchor: initial.match.turnStartedAt
+        });
+        const base = firstAttempt && (current === null || staleClockStart) ? initial : current;
         firstAttempt = false;
         return update(base);
       }, { applyLocally: false }), current => {
-        
+        lastGuardReason = null;
+
         if (room !== code || ownSide !== side || current.status !== 'ready' ||
           current.outcome || (current.round || 0) !== publishingRound ||
-          !isOwnPlayer(current.players?.[side], uid)) return;
-        
+          !isOwnPlayer(current.players?.[side], uid)) {
+          lastGuardReason = 'sala-jogador-round-outcome';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'sala/jogador/round/outcome' });
+          return;
+        }
+
         const previous = current.match;
-        
+        const compareStarted = performance.now();
+        const matchesInitial = samePublishedState(previous, initial.match) && samePublishedState(current.timeControl, initial.timeControl);
+        const compareMs = performance.now() - compareStarted;
+        if (!matchesInitial) {
+          initialMismatch = true;
+          lastGuardReason = 'estado-inicial';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'estado-inicial', compareMs, cachedAnchor: previous?.turnStartedAt, initialAnchor: initial.match?.turnStartedAt, differingFields: Object.keys({...previous, ...initial.match}).filter(key => !samePublishedState(previous?.[key], initial.match?.[key])) });
+          return;
+        }
+
         if (previous && (
             previous.state?.gameOver ||
             previous.round !== publishingRound ||
             nextPly !== previous.ply + 1 ||
             previous.turn !== side
-          )) return;
-        
-        if (!previous && (side !== 'white' || nextPly !== 0)) return;
-        if (previous && !(previous.turnStartedAt > 0)) return;
-        
-        if (state.currentPlayer !== (nextPly % 2 === 0 ? 'white' : 'black')) return;
-        
-        const timeline = Array.isArray(previous?.timeline) ?
-          previous.timeline.slice() : [];
-        
-        if (previous?.state && !timeline.some(item => item.ply === previous.ply)) {
-          timeline.push({
-            ply: previous.ply,
-            state: previous.state
+          )) {
+          lastGuardReason = 'sequencia-ply-turno';
+          instrumentLog('publish-attempt-blocked', {
+            pubId, attemptCount, guard: 'sequencia-ply-turno',
+            remoteRound: previous.round, remotePly: previous.ply, remoteTurn: previous.turn,
+            expectedNextPly: nextPly
           });
+          return;
         }
-        
-        timeline.push({
-          ply: nextPly,
-          state
-        });
-        
-        // Âncora temporal e orçamentos do novo modelo de timeout (Etapa 2). Nunca grava um prazo
-        // futuro: apenas o instante (resolvido pelo servidor) em que o novo lance passou a valer e o
-        // orçamento já confirmado de cada lado. O lado que acabou de mover tem seu orçamento recalculado
-        // a partir do tempo decorrido desde a âncora anterior (estimativa local, apenas de referência —
-        // a regra do Firebase admite apenas desconto adicional de até 3000 ms contra o `now` real do servidor); o
-        // lado que não moveu permanece com o orçamento inalterado.
+
+        if (!previous && (side !== 'white' || nextPly !== 0)) {
+          lastGuardReason = 'primeiro-lance-invalido';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'primeiro-lance-invalido' });
+          return;
+        }
+        if (previous && !(previous.turnStartedAt > 0)) {
+          lastGuardReason = 'relogio-nao-iniciado';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'relogio-nao-iniciado' });
+          return;
+        }
+
+        if (state.currentPlayer !== (nextPly % 2 === 0 ? 'white' : 'black')) {
+          lastGuardReason = 'currentPlayer-paridade-ply';
+          instrumentLog('publish-attempt-blocked', { pubId, attemptCount, guard: 'currentPlayer-paridade-ply' });
+          return;
+        }
+
+        const compactTimeline = appendCompactOnlineTimeline(previous?.timeline, previous?.state, previous?.ply, state, nextPly);
+        if (!compactTimeline) {
+          lastGuardReason = 'compactacao-falhou';
+          return;
+        }
+
+        // Recalcula apenas o orçamento de quem moveu.
+        let payloadMetrics = null;
+        if (PUBLICATION_INSTRUMENTATION) {
+          try {
+            const measureStarted = performance.now();
+            const encoder = new TextEncoder();
+            const bytes = value => encoder.encode(JSON.stringify(value)).byteLength;
+            payloadMetrics = { timelineEntries: compactTimeline.length, timelineBytes: bytes(compactTimeline),
+              historyMetrics: Object.fromEntries(['moveHistory', 'positionHistory'].map(key => [key, {
+                currentBytes: bytes(state[key] ?? null),
+                storedTimelineBytes: compactTimeline.reduce((sum, item) => sum + bytes(item.historyDeltas?.[key] ?? item.state?.[key] ?? null), 0),
+                compactedEntries: compactTimeline.filter(item => item.historyDeltas?.[key]).length
+              }])),
+              stateBytes: bytes(state), previousRoomBytes: bytes(current),
+              proposedRoomBytes: bytes({ ...current, match: { ...previous, state, timeline: compactTimeline } }),
+              serializationMs: performance.now() - measureStarted };
+          } catch {} // diagnóstico opcional
+        }
         const incrementTime = current.timeControl?.incrementTime || 0;
         const initialBudget = current.timeControl?.initialTime;
         const mover = previous ? previous.turn : null;
         let budgetWhite, budgetBlack;
+        let instrumentTiming = null;
         if (!previous) {
           budgetWhite = initialBudget;
           budgetBlack = initialBudget;
         } else {
-          const elapsed = Math.max(0, serverNow() + PUBLICATION_TIME_MARGIN - Number(previous.turnStartedAt));
+          const nowEstimate = serverNow();
+          const elapsed = Math.max(0, nowEstimate + publicationMargin - Number(previous.turnStartedAt));
           const moverPreviousBudget = mover === 'white' ? previous.budgetWhite : previous.budgetBlack;
           const moverBudget = Math.max(0, (Number(moverPreviousBudget) || 0) - elapsed + incrementTime);
           budgetWhite = mover === 'white' ? moverBudget : previous.budgetWhite;
           budgetBlack = mover === 'black' ? moverBudget : previous.budgetBlack;
+          instrumentTiming = {
+            serverTimeOffset, nowEstimate, offsetAgeMs: offsetUpdatedAt === null ? null : performance.now() - offsetUpdatedAt, turnStartedAt: previous.turnStartedAt,
+            publicationTimeMargin: publicationMargin, elapsed, incrementTime,
+            remainingBeforeMargin: Number(moverPreviousBudget) - (nowEstimate - Number(previous.turnStartedAt)),
+            moverPreviousBudget, moverBudget
+          };
         }
-        
+
+        lastTiming = instrumentTiming;
+        lastProposalAt = performance.now();
+        instrumentLog('publish-attempt-ok', {
+          pubId, attemptCount, transactionCount, callbackCount, compareMs, payloadMetrics, mover, remotePly: previous?.ply ?? null, remoteTurn: previous?.turn ?? null,
+          remotePositionKey: instrumentPositionFingerprint(previous?.state),
+          localPositionKey: instrumentPositionFingerprint(state),
+          timing: instrumentTiming, publishedBudgetWhite: budgetWhite, publishedBudgetBlack: budgetBlack
+        });
+
         return {
           ...current,
           match: {
@@ -711,21 +1061,185 @@ export function setupOnlineLobby(callbacks = {}) {
             ply: nextPly,
             turn: state.currentPlayer,
             state,
-            timeline,
+            timeline: compactTimeline,
             updatedAt: Math.max(Date.now(), previous?.updatedAt || 0),
             turnStartedAt: previous ? svc.db.serverTimestamp() : 0,
             budgetWhite,
             budgetBlack
           }
         };
-      }, currentOperation);
-    
-    
+      }, currentOperation, (error, classification) => {
+        permissionRejected = classification === 'rejected';
+        hadRejection ||= permissionRejected;
+        instrumentLog('publish-error', {
+          pubId, attemptCount, move, nextPly, classification,
+          errorCode: error?.code ?? null, errorMessage: error?.message ?? null,
+          temporalWindow: lastTiming ? {
+            earliestServerNow: lastTiming.nowEstimate + lastTiming.publicationTimeMargin - 3000,
+            latestServerNow: lastTiming.nowEstimate + lastTiming.publicationTimeMargin,
+            deadline: lastTiming.turnStartedAt + lastTiming.moverPreviousBudget,
+            responseEstimate: serverNow(),
+            proposalToErrorMs: performance.now() - lastProposalAt
+          } : null
+        });
+      });
+    };
+
+    let result = await publishAttempt();
+    // Retentativa limitada, respeitando o orçamento permitido.
+    for (let retry = 0; retry < 2 && result === 'rejected' && (permissionRejected || initialMismatch) && currentOperation() && initial.match; retry++) {
+      try {
+        const fresh = (await svc.db.get(path)).val();
+        if (!currentOperation()) return 'obsolete';
+        const previous = fresh?.match;
+        const budget = side === 'white' ? previous?.budgetWhite : previous?.budgetBlack;
+        if (fresh?.status === 'ready' && !fresh.outcome && (fresh.round || 0) === publishingRound &&
+          isOwnPlayer(fresh.players?.[side], uid) && previous?.turn === side &&
+          !previous.state?.gameOver && previous.turnStartedAt > 0 &&
+          Number.isFinite(budget) && budget > serverNow() - previous.turnStartedAt &&
+          samePublishedState(previous, initial.match) && samePublishedState(fresh.timeControl, initial.timeControl)) {
+          // Experimento: desloca a janela somente após rejeição de uma proposta temporal.
+          if (permissionRejected && lastTiming) publicationMargin = PUBLICATION_RETRY_MARGINS[retry];
+          instrumentLog('publish-retry', { pubId, attemptCount, move, nextPly, publicationMargin, retry: retry + 1, reason: initialMismatch ? 'estado-inicial-reconsulta' : 'permission-denied-estado-intacto' });
+          firstAttempt = true;
+          permissionRejected = false;
+          initialMismatch = false;
+          lastTiming = null;
+          lastProposalAt = null;
+          result = await publishAttempt();
+        } else {
+          instrumentLog('publish-retry-blocked', { pubId, reason: 'estado-alterado-ou-expirado' });
+          break;
+        }
+      } catch (error) {
+        instrumentLog('publish-retry-blocked', { pubId, reason: error?.message ?? 'consulta-falhou' });
+        break;
+      }
+    }
+
+    // Só permission_denied permite recuperação não destrutiva.
+    const cause = result !== 'rejected' ? null :
+      permissionRejected ? 'permission-denied' :
+      initialMismatch ? 'initial-mismatch' :
+      lastGuardReason || 'causa-desconhecida';
+
+    instrumentLog('publish-end', {
+      pubId, roomCode: code, side, origin, move, round: publishingRound, nextPly,
+      attemptCount, transactionCount, durationMs: PUBLICATION_INSTRUMENTATION ? Date.now() - pubStartedAt : null,
+      classification: result, cause,
+      moveStatus: result === 'committed' ? (hadRejection || transactionCount > 1 ? 'recuperado' : 'confirmado') : result === 'rejected' ? 'rejeitado' : result
+    });
+
+    if (detail) Object.assign(detail, { cause, initial, nextPly, proposedState: state });
     return result;
+    } finally { activePublicationCount--; }
   }
   
-  // Leitura pontual (sem nenhuma escrita) do estado atual da sala. Usada apenas para reconciliar,
-  // no próprio cliente, uma publicação cujo resultado ficou incerto (ex.: falha de comunicação).
+  // Busca por ply; entrada ausente não comprova divergência.
+  function extractTimelineStateAtPly(freshMatch, ply) {
+    if (!freshMatch || !Number.isInteger(ply) || ply < 0) return { found: false, state: null };
+    try {
+      const expanded = expandOnlineTimeline(freshMatch.timeline, freshMatch.state);
+      const entry = expanded.find(item => item && item.ply === ply);
+      return entry ? { found: true, state: entry.state } : { found: false, state: null };
+    } catch {
+      return { found: false, state: null };
+    }
+  }
+
+  // Confirma pelo servidor usando a autenticação e o contexto ativos.
+  function confirmRoomTerminal(svc, code, expected, valid) {
+    const user = svc.authentication.currentUser;
+    return confirmTerminalRoom({ databaseURL: svc.authentication.app.options.databaseURL,
+      roomCode: code, user, expected,
+      isCurrent: () => valid() && svc.authentication.currentUser?.uid === user?.uid });
+  }
+
+  // Leitura sem escrita; conexão estável é necessária, não suficiente.
+  async function reconcilePublication(detail) {
+    const { cause, initial, nextPly, proposedState, uncertain } = detail || {};
+    if (!room || !ownSide || !activeServices || !initial) {
+      return { outcome: 'blocked', reason: 'reconciliacao-sem-contexto', fresh: null, connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+    }
+    const svc = activeServices;
+    const side = ownSide;
+    const code = room;
+    const generation = watchGeneration;
+    const round = observedRound;
+    const uid = svc.authentication.currentUser.uid;
+    const validContext = () => room === code && watchGeneration === generation && observedRound === round &&
+      activeServices === svc && ownSide === side && svc.authentication.currentUser?.uid === uid;
+    const connectedBefore = isConnectedNow();
+    const generationBefore = getConnectionGeneration();
+    instrumentLog('reconciliation-start', { cause, nextPly, publishingRound: initial.round, connected: connectedBefore, connectionGeneration: generationBefore });
+    let fresh = null;
+    try {
+      const path = svc.db.ref(svc.database, `rooms/${room}`);
+      fresh = (await svc.db.get(path)).val();
+    } catch (error) {
+      instrumentLog('reconciliation-read', { cause, ok: false, error: error?.message ?? String(error) });
+      return { outcome: 'blocked', reason: 'leitura-falhou', fresh: null, connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+    }
+    // Um resultado recuperado pela leitura SDK ainda precisa de confirmação independente.
+    if (hasTerminalRoom(fresh)) {
+      const confirmed = await confirmRoomTerminal(svc, code, fresh, validContext);
+      if (confirmed && confirmed.diverged) {
+        // Estado lido pelo SDK não bate com o confirmado por REST: divergência, não indisponibilidade.
+        return { outcome: 'invalidate', reason: 'resultado-divergente', fresh: null,
+          connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+      }
+      if (!confirmed) return { outcome: 'blocked', reason: 'resultado-nao-confirmado', fresh: null,
+        connected: isConnectedNow(), connectionGeneration: getConnectionGeneration() };
+      fresh = confirmed;
+    }
+    const connectedAfter = isConnectedNow();
+    const generationAfter = getConnectionGeneration();
+    instrumentLog('reconciliation-read', {
+      cause, ok: true, connectedBefore, connectedAfter,
+      connectionStableDuringRead: connectedBefore === true && connectedAfter === true && generationBefore === generationAfter,
+      freshRound: fresh?.round ?? null, freshPly: fresh?.match?.ply ?? null, freshOutcome: fresh?.outcome?.type ?? null
+    });
+
+    // Compara apenas entradas e propostas válidas da timeline.
+    const timelineLookup = Boolean(fresh?.match)
+      ? extractTimelineStateAtPly(fresh.match, nextPly)
+      : { found: false, state: null };
+    const timelineEntryFound = timelineLookup.found;
+    const usableState = state => state && Array.isArray(state.pieces) && Array.isArray(state.moveHistory) && state.moveHistory.length === nextPly;
+    const timelineComparisonAvailable = Boolean(timelineEntryFound && usableState(timelineLookup.state) && usableState(proposedState));
+    const timelineEntryMatchesProposal = timelineComparisonAvailable && samePublishedState(timelineLookup.state, proposedState);
+
+    // Exige conexão estável durante toda a leitura.
+    const connectivitySufficient = connectedBefore === true && connectedAfter === true &&
+      generationBefore === generationAfter;
+
+    let verdict = decideReconciliation({
+      cause, fresh, initial, side, uid,
+      publishingRound: initial.round || 0, nextPly,
+      serverNowEstimate: serverNow(),
+      isOwnPlayer, samePublishedState, timelineEntryMatchesProposal, timelineEntryFound,
+      connectivitySufficient, timelineComparisonAvailable, uncertain
+    });
+
+    // Uma proposta terminal rejeitada ainda pode recuperar o estado anterior não terminal.
+    if (proposedState?.gameOver === true && !hasTerminalRoom(fresh) && ['confirmed', 'confirmed-advanced'].includes(verdict.outcome)) {
+      verdict = { outcome: 'blocked', reason: 'resultado-nao-confirmado' };
+    }
+
+    instrumentLog('reconciliation-' + (
+      verdict.outcome === 'recovered' ? 'recovered' :
+      verdict.outcome === 'blocked' ? 'blocked' :
+      verdict.outcome === 'timeout' ? 'timeout' :
+      verdict.outcome === 'obsolete' ? 'obsolete' :
+      verdict.outcome === 'invalidate' ? 'invalidated' :
+      verdict.outcome === 'foreign-outcome' ? 'outcome' :
+      'confirmed'
+    ), { cause, outcome: verdict.outcome, reason: verdict.reason, nextPly, freshPly: fresh?.match?.ply ?? null, timelineEntryFound, connectivitySufficient });
+
+    return { ...verdict, fresh, connected: connectedAfter, connectionGeneration: generationAfter };
+  }
+
+  // Consulta a sala sem escrita para reconciliar publicações.
   async function peekRoomMatch() {
     if (!room || !ownSide || !activeServices) return null;
     try {
@@ -761,6 +1275,8 @@ export function setupOnlineLobby(callbacks = {}) {
   // Encerra o monitoramento e invalida callbacks anteriores
   function stopWatching() {
     ++watchGeneration;
+    terminalGate?.cancel();
+    terminalGate = null;
     
     if (unsubscribe) {
       unsubscribe();
@@ -779,216 +1295,264 @@ export function setupOnlineLobby(callbacks = {}) {
       `rooms/${roomCode}`
     );
     
-    unsubscribe = svc.db.onValue(
-      path,
-      snapshot => {
-        if (generation !== watchGeneration || room !== roomCode) return;
-        
-        const data = snapshot.val();
-        
-        if (!data) {
-          stopWatching();
-          void stopPresence();
-          room = null;
-          updateTimeLock(false);
-          updateVariantLock(false);
-          ownSide = null;
-          activeServices = null;
-          readyNotified = false;
-          onLeave();
-          current.textContent = '';
-          message('Sala indisponível ou encerrada.');
-          return;
-        }
-        
-        const players = data.players || {};
-        
-        // Atualiza a cor atribuída ao jogador após a reconexão
-        const assigned = ['white', 'black'].find(side =>
-          isOwnPlayer(players[side], svc.authentication.currentUser.uid)
-        );
-        
-        if (assigned && assigned !== ownSide) {
-          ownSide = assigned;
-          readyNotified = false;
-        }
-        
-        // Processa desconexões por transação para preservar alterações simultâneas
-        for (const side of ['white', 'black']) {
-          if (
-            players[side] &&
-            (players[side].connected === false ||
-              data.presence?.[players[side].sessionId] === false) && ['ready', 'reconnecting'].includes(data.status)
-          ) {
-            void markInterrupted(svc, roomCode, side);
-            break;
-          }
-        }
-        if (ownSide && !isOwnPlayer(players[ownSide], svc.authentication.currentUser.uid)) {
-          stopWatching();
-          void stopPresence();
-          room = null;
-          updateTimeLock(false);
-          updateVariantLock(false);
-          ownSide = null;
-          readyNotified = false;
-          onLeave();
-          message('Você não está mais nesta sala.');
-          return;
-        }
-        
-        if (ownSide && data.status === 'interrupted') {
-          if (data.outcome?.type === 'timeout' && readyNotified) {
-            onOutcome(data.outcome, data.departureKind);
-            message('Partida encerrada por tempo.');
-            return;
-          }
-          if (data.departureKind === 'left' && data.interruptedBy !== ownSide) {
-            if (!voluntaryExitNotified) {
-              voluntaryExitNotified = true;
-              onVoluntaryExit();
-            }
-            return;
-          }
-          if (data.outcome && ['abort', 'abandon'].includes(data.outcome.type) &&
-            data.interruptedBy !== ownSide) {
-            onOutcome(data.outcome, data.departureKind);
-            message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
-            return;
-          }
-          if (readyNotified) {
-            readyNotified = false;
-            
-            if (!data.rejoinable) onOpponentLeft();
-          }
-          message(data.rejoinable ?
-            'Sala preservada. O adversário pode retornar pelo código para propor uma nova partida.' :
-            'Partida encerrada. Esta sala não aceita reconexão.');
-          return;
-        }
-        if (ownSide && data.status === 'reconnecting') {
-          const request = data.reconnect;
-          if (!request) return;
-          if (readyNotified) {
-            readyNotified = false;
-            onOpponentLeft();
-          }
-          const key = `${request.id}:${Boolean(request.accepted?.[ownSide])}`;
-          if (key !== lastReconnectKey) {
-            lastReconnectKey = key;
-            const context = { side: ownSide, onlineAction: action };
-            if (request.accepted?.[ownSide]) onReconnectWaiting(context);
-            else onReconnectPrompt(context);
-          }
-          if (!reconnectTimer || request.expiresAt !== reconnectDeadline) {
-            startReconnectTimer(svc, roomCode, request.expiresAt);
-          }
-          return;
-        }
-        if (ownSide && ['reconnect-failed', 'reconnect-declined'].includes(data.status)) {
-          clearReconnectTimer();
-          if (terminalNotice !== data.status) {
-            terminalNotice = data.status;
-            if (data.status === 'reconnect-declined' && data.declinedBy !== ownSide) {
-              onReconnectDeclined();
-            } else if (data.status === 'reconnect-failed') onReconnectFailed();
-          }
-          return;
-        }
-        if (ownSide && data.status === 'ready') {
-          voluntaryExitNotified = false;
-          clearReconnectTimer();
-          lastReconnectKey = null;
-          terminalNotice = null;
-        }
-        
-        if (ownSide && data.status === 'ready' && !readyNotified) {
-          readyNotified = true;
-          
-          lastMatchPly = -1;
-          observedRound = data.round || 0;
-          onReady({
-            roomCode,
-            side: ownSide,
-            playerNames: { white: cleanName(players.white?.name) || 'Brancas', black: cleanName(players.black?.name) || 'Pretas' },
-            publishState,
-            peekRoomMatch,
-            onlineAction: action,
-            timeControl: data.timeControl || { initialTime: 600000, incrementTime: 0 },
-            variant: data.variant === 'chess960' ? 'chess960' : 'classic',
-            chess960Position: Number.isInteger(data.chess960Position) &&
-              data.chess960Position >= 0 && data.chess960Position <= 959 ?
-              data.chess960Position : 518,
-            // Rodada real da sala no momento em que ficamos prontos (ex.: reconexão no meio de uma
-            // rodada já avançada) — antes, o lado chamador presumia sempre 0 aqui.
-            round: data.round || 0,
-            hasMatch: Boolean(data.match?.state)
-          });
-        }
-        if (ownSide && readyNotified) {
-          const round = data.round || 0;
-          if (observedRound === null) observedRound = round;
-          else if (round !== observedRound) {
-            observedRound = round;
-            lastMatchPly = -1;
-            onRound(round);
-          }
-          onRematch(data.rematchOffer || null);
-          onOffer(data.drawOffer || null);
-        }
-        const match = data.match;
-        if (ownSide && readyNotified && match?.state &&
-          (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
-          lastMatchPly = match.ply;
-          lastClockAnchor = match.turnStartedAt;
-          onState(match.state, match.ply, match.timeline || [], {
-            round: match.round,
-            ply: match.ply,
-            turn: match.turn,
-            turnStartedAt: match.turnStartedAt,
-            budgetWhite: match.budgetWhite,
-            budgetBlack: match.budgetBlack
-          });
-        }
-        
-        if (ownSide && readyNotified && data.outcome) onOutcome(data.outcome, data.departureKind);
-        const members = ['white', 'black']
-          .filter(side => Boolean(players[side])).length;
-        
-        current.textContent =
-          `Sala: ${roomCode} · ${members}/2 jogadores`;
-        
-        if (data.status === 'waiting') {
-          const timeoutMinutes = WAITING_ROOM_TIMEOUT / 60000;
-          const creatorConnected = isPlayerConnected(
-            data,
-            data.creatorSide
-          );
-          
-          if (members === 2) {
-            message(
-              creatorConnected ?
-              'Aguardando a conexão do convidado.' :
-              `Aguardando o retorno do criador. ` +
-              `A sala expira após ${timeoutMinutes} minutos de desconexão.`
-            );
-          } else {
-            message(
-              'Compartilhe o código da sala, ' +
-              `caso se desconecte, você terá ${timeoutMinutes} minutos para retornar, ` +
-              'após esse prazo, o código da sala expirará.'
-            );
-          }
-        } else if (members === 2) {
-          message('Dois jogadores conectados! Iniciando partida.');
-        }
-      },
-      error => {
-        message(
-          `Erro ao acompanhar sala: ${error.message}`
-        );
+    const isCurrent = () => generation === watchGeneration && room === roomCode;
+    // Reutiliza a entrega validada quando a saída ocorre logo após o resultado.
+    const receiveMatch = data => {
+      const match = data.match;
+      if (ownSide && readyNotified && match?.state &&
+        (match.round ?? 0) === (data.round || 0) && (match.ply > lastMatchPly || (match.ply === lastMatchPly && match.turnStartedAt !== lastClockAnchor))) {
+        lastMatchPly = match.ply;
+        lastClockAnchor = match.turnStartedAt;
+        // Correlaciona logs dos clientes por sala, rodada e ply.
+        instrumentLog('receive-state', {
+          roomCode, side: ownSide, round: match.round, ply: match.ply, turn: match.turn,
+          turnStartedAt: match.turnStartedAt, budgetWhite: match.budgetWhite, budgetBlack: match.budgetBlack,
+          move: match.state.moveHistory?.at(-1)?.san || match.state.moveHistory?.at(-1)?.notation || null,
+          remotePositionKey: instrumentPositionFingerprint(match.state)
+        });
+        onState(match.state, match.ply, expandOnlineTimeline(match.timeline, match.state), {
+          round: match.round,
+          ply: match.ply,
+          turn: match.turn,
+          turnStartedAt: match.turnStartedAt,
+          budgetWhite: match.budgetWhite,
+          budgetBlack: match.budgetBlack
+        });
       }
-    );
+    };
+    const applyRoom = data => {
+      if (!isCurrent()) return;
+      
+      if (!data) {
+        stopWatching();
+        void stopPresence();
+        room = null;
+        updateTimeLock(false);
+        updateVariantLock(false);
+        ownSide = null;
+        activeServices = null;
+        readyNotified = false;
+        onLeave();
+        current.textContent = '';
+        message('Sala indisponível ou encerrada.');
+        return;
+      }
+      
+      // Ignora rodada antiga antes de aplicar qualquer efeito.
+      if (isObsoleteRoomRound(observedRound, data.round)) return;
+
+      const players = data.players || {};
+      
+      // Atualiza a cor atribuída ao jogador após a reconexão
+      const assigned = ['white', 'black'].find(side =>
+        isOwnPlayer(players[side], svc.authentication.currentUser.uid)
+      );
+      
+      if (assigned && assigned !== ownSide) {
+        ownSide = assigned;
+        readyNotified = false;
+      }
+      
+      // Processa desconexões por transação para preservar alterações simultâneas
+      for (const side of ['white', 'black']) {
+        if (
+          players[side] &&
+          (players[side].connected === false ||
+            data.presence?.[players[side].sessionId] === false) && ['ready', 'reconnecting'].includes(data.status)
+        ) {
+          void markInterrupted(svc, roomCode, side);
+          break;
+        }
+      }
+      if (ownSide && !isOwnPlayer(players[ownSide], svc.authentication.currentUser.uid)) {
+        stopWatching();
+        void stopPresence();
+        room = null;
+        updateTimeLock(false);
+        updateVariantLock(false);
+        ownSide = null;
+        readyNotified = false;
+        onLeave();
+        message('Você não está mais nesta sala.');
+        return;
+      }
+      
+      if (ownSide && data.status === 'interrupted') {
+        if (readyNotified && isNormalFinish(data) && (data.round || 0) === observedRound) {
+          receiveMatch(data);
+          if (data.outcome && data.outcome.type !== 'timeout') {
+            onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          }
+        }
+        if (data.outcome?.type === 'timeout' && readyNotified) {
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          message('Partida encerrada por tempo.');
+          return;
+        }
+        // Entrega o abandono ou aborto confirmado antes do aviso genérico de saída.
+        if (readyNotified && confirmedVoluntaryDeparture(data, ownSide, observedRound)) {
+          receiveMatch(data);
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
+          return;
+        }
+        if (data.departureKind === 'left' && data.interruptedBy !== ownSide) {
+          if (!voluntaryExitNotified) {
+            voluntaryExitNotified = true;
+            onVoluntaryExit();
+          }
+          return;
+        }
+        if (data.outcome && ['abort', 'abandon'].includes(data.outcome.type) &&
+          data.interruptedBy !== ownSide) {
+          onOutcome(data.outcome, data.departureKind, data.match?.ply);
+          message(data.outcome.type === 'abort' ? 'Partida abortada.' : 'Vitória por abandono.');
+          return;
+        }
+        if (readyNotified) {
+          readyNotified = false;
+          
+          if (!data.rejoinable) onOpponentLeft();
+        }
+        message(data.rejoinable ?
+          'Sala preservada. O adversário pode retornar pelo código para propor uma nova partida.' :
+          'Partida encerrada. Esta sala não aceita reconexão.');
+        return;
+      }
+      if (ownSide && data.status === 'reconnecting') {
+        const request = data.reconnect;
+        if (!request) return;
+        if (readyNotified) {
+          readyNotified = false;
+          onOpponentLeft();
+        }
+        const key = `${request.id}:${Boolean(request.accepted?.[ownSide])}`;
+        if (key !== lastReconnectKey) {
+          lastReconnectKey = key;
+          const context = { side: ownSide, onlineAction: action };
+          if (request.accepted?.[ownSide]) onReconnectWaiting(context);
+          else onReconnectPrompt(context);
+        }
+        if (!reconnectTimer || request.expiresAt !== reconnectDeadline) {
+          startReconnectTimer(svc, roomCode, request.expiresAt);
+        }
+        return;
+      }
+      if (ownSide && ['reconnect-failed', 'reconnect-declined'].includes(data.status)) {
+        clearReconnectTimer();
+        if (terminalNotice !== data.status) {
+          terminalNotice = data.status;
+          if (data.status === 'reconnect-declined' && data.declinedBy !== ownSide) {
+            onReconnectDeclined();
+          } else if (data.status === 'reconnect-failed') onReconnectFailed();
+        }
+        return;
+      }
+      if (ownSide && data.status === 'ready') {
+        voluntaryExitNotified = false;
+        clearReconnectTimer();
+        lastReconnectKey = null;
+        terminalNotice = null;
+      }
+      
+      if (ownSide && data.status === 'ready' && !readyNotified) {
+        readyNotified = true;
+        
+        lastMatchPly = -1;
+        observedRound = data.round || 0;
+        onReady({
+          roomCode,
+          side: ownSide,
+          playerNames: { white: cleanName(players.white?.name) || 'Brancas', black: cleanName(players.black?.name) || 'Pretas' },
+          publishState,
+          peekRoomMatch,
+          reconcilePublication,
+          onlineAction: action,
+          timeControl: data.timeControl || { initialTime: 600000, incrementTime: 0 },
+          variant: data.variant === 'chess960' ? 'chess960' : 'classic',
+          chess960Position: Number.isInteger(data.chess960Position) &&
+            data.chess960Position >= 0 && data.chess960Position <= 959 ?
+            data.chess960Position : 518,
+          // Usa a rodada real da sala, inclusive na reconexão.
+          round: data.round || 0,
+          hasMatch: Boolean(data.match?.state)
+        });
+      }
+      if (ownSide && readyNotified) {
+        const round = data.round || 0;
+        if (observedRound === null) observedRound = round;
+        else if (round !== observedRound) {
+          observedRound = round;
+          lastMatchPly = -1;
+          onRound(round);
+        }
+        onRematch(data.rematchOffer || null);
+        onOffer(data.drawOffer || null);
+      }
+      const match = data.match;
+      receiveMatch(data);      
+      if (ownSide && readyNotified && data.outcome) {
+        instrumentLog('receive-outcome', { roomCode, side: ownSide, round: data.round || 0,
+          ply: match?.ply, turn: match?.turn, turnStartedAt: match?.turnStartedAt,
+          budgetWhite: match?.budgetWhite, budgetBlack: match?.budgetBlack, outcome: data.outcome });
+        onOutcome(data.outcome, data.departureKind, data.match?.ply);
+      }
+      const members = ['white', 'black']
+        .filter(side => Boolean(players[side])).length;
+      
+      current.textContent =
+        `Sala: ${roomCode} · ${members}/2 jogadores`;
+      
+      if (data.status === 'waiting') {
+        const timeoutMinutes = WAITING_ROOM_TIMEOUT / 60000;
+        const creatorConnected = isPlayerConnected(
+          data,
+          data.creatorSide
+        );
+        
+        if (members === 2) {
+          message(
+            creatorConnected ?
+            'Aguardando a conexão do convidado.' :
+            `Aguardando o retorno do criador. ` +
+            `A sala expira após ${timeoutMinutes} minutos de desconexão.`
+          );
+        } else {
+          message(
+            'Compartilhe o código da sala, ' +
+            `caso se desconecte, você terá ${timeoutMinutes} minutos para retornar, ` +
+            'após esse prazo, o código da sala expirará.'
+          );
+        }
+      } else if (members === 2) {
+        message('Dois jogadores conectados! Iniciando partida.');
+      }
+    };
+    terminalGate = createTerminalRoomGate({
+      confirm: (expected, valid) => confirmRoomTerminal(svc, roomCode, expected, valid),
+      apply: applyRoom,
+      pending: showConfirmation,
+      diverge: (localData, remoteData) => {
+        // Só relata campos estruturais, nunca a URL/credencial envolvida na confirmação.
+        instrumentLog('terminal-divergence', {
+          roomCode, side: ownSide,
+          localRound: localData?.round ?? null, localOutcome: localData?.outcome?.type ?? null,
+          remoteRound: remoteData?.round ?? null, remoteOutcome: remoteData?.outcome?.type ?? null
+        });
+        onInvalidate('resultado-divergente');
+      },
+      isCurrent
+    });
+    unsubscribe = svc.db.onValue(path, snapshot => {
+      if (!isCurrent()) return;
+      const data = snapshot.val();
+      if (data && isObsoleteRoomRound(observedRound, data.round)) return;
+      terminalGate.observe(data);
+    }, error => {
+      if (!isCurrent()) return;
+      terminalGate?.cancel();
+      message(`Erro ao acompanhar sala: ${error.message}`);
+    });
   }
   
   close.addEventListener('click', () => {
@@ -1074,7 +1638,7 @@ export function setupOnlineLobby(callbacks = {}) {
     }
   });
   
-  // Cria erros de entrada esperados para exibir mensagens sem registrar falhas no console
+  // Cria erros de entrada sem avisos desnecessários.
   function lobbyEntryError(code, text) {
     const error = new Error(text);
     error.lobbyCode = code;
@@ -1121,9 +1685,7 @@ export function setupOnlineLobby(callbacks = {}) {
         throw lobbyEntryError('not-found', 'Sala não encontrada. Confira o código informado.');
       }
       
-      // Resolve sob demanda um timeout já expirado que ninguém publicou ainda (ex.: os dois
-      // jogadores estavam desconectados no instante da expiração). Só é aceito pelo Firebase se a
-      // expiração for realmente confirmada pelo relógio do servidor.
+      // Solicita timeout pendente; o servidor confirma a expiração.
       const resolved = await resolveExpiredTimeout(svc, path, initial.val());
       const data = resolved || initial.val();
       
@@ -1333,59 +1895,9 @@ export function setupOnlineLobby(callbacks = {}) {
         `rooms/${id}`
       );
       
-      await svc.db.runTransaction(path, data => {
-        if (!data) return;
-        const players = { ...(data.players || {}) };
-        const side = ['white', 'black'].find(color => isOwnPlayer(players[color], uid));
-        if (!side) return;
-        
-        if (data.status === 'waiting') {
-          if (side === data.creatorSide) return null;
-          
-          return {
-            ...data,
-            players: {
-              ...players,
-              [side]: {
-                ...players[side],
-                connected: false
-              }
-            },
-            presence: {
-              ...data.presence,
-              [sessionId]: false
-            },
-            disconnectedAt: {
-              ...data.disconnectedAt,
-              [sessionId]: svc.db.serverTimestamp()
-            }
-          };
-        }
-        
-        // Prioridade: se o tempo do lado da vez já se esgotou antes desta saída voluntária, o
-        // resultado é timeout — nunca abandono/aborto contra quem está saindo.
-        const deferred = buildDeferredTimeout(data, uid);
-        if (deferred?.terminal === true && deferred.status === 'interrupted') return deferred;
-        const expiredTimeout = !data.outcome ? computeExpiredTimeoutOutcome(data) : null;
-        const rejoinable = expiredTimeout ? true :
-          isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
-        players[side] = { ...players[side], connected: false };
-        return {
-          ...data,
-          players,
-          outcome: expiredTimeout || (rejoinable ? (data.outcome || null) : departureResult(data, side)),
-          rejoinable,
-          terminal: !rejoinable,
-          status: ['reconnect-declined', 'reconnect-failed'].includes(data.status) ?
-            data.status : 'interrupted',
-          reconnect: null,
-          interruptedBy: side,
-          departureKind: 'left',
-          interruptedAt: Date.now(),
-          drawOffer: null,
-          rematchOffer: null
-        };
-      }, { applyLocally: false });
+      await svc.db.runTransaction(path, data =>
+        buildVoluntaryDeparture(data, uid, sessionId, svc.db.serverTimestamp()),
+        { applyLocally: false });
       
       clearWaitingSession(id);
       await stopPresence();
@@ -1423,6 +1935,56 @@ export function isNormalFinish(data) {
     data.outcome?.type === 'timeout' || data.match?.state?.gameOver === true;
 }
 
+// Classifica somente a saída do adversário já confirmada na rodada atual.
+export function confirmedVoluntaryDeparture(data, ownSide, observedRound) {
+  if (!data || !['white', 'black'].includes(ownSide) || data.status !== 'interrupted' ||
+      data.departureKind !== 'left' || data.terminal !== true || data.rejoinable === true ||
+      !Number.isSafeInteger(observedRound) || (data.round ?? 0) !== observedRound || isNormalFinish(data)) return false;
+  const opponent = ownSide === 'white' ? 'black' : 'white';
+  if (data.interruptedBy !== opponent || data.outcome?.loser !== opponent) return false;
+  const ply = data.match?.ply ?? 0;
+  if (!Number.isSafeInteger(ply) || ply < 0 || (data.match && (data.match.round ?? 0) !== observedRound)) return false;
+  return data.outcome.type === (ply > 0 ? 'abandon' : 'abort');
+}
+
+// Registra a baixa da própria sessão junto ao encerramento da sala.
+export function buildVoluntaryDeparture(data, uid, ownSessionId, disconnectedAt) {
+  if (!data || !uid || !ownSessionId) return;
+  const players = { ...(data.players || {}) };
+  const side = ['white', 'black'].find(color =>
+    players[color]?.uid === uid && players[color]?.sessionId === ownSessionId);
+  if (!side) return;
+  if (data.status === 'waiting' && side === data.creatorSide) return null;
+
+  players[side] = { ...players[side], connected: false };
+  const presence = { ...data.presence, [ownSessionId]: false };
+  const disconnections = { ...data.disconnectedAt, [ownSessionId]: disconnectedAt };
+  const departure = { players, presence, disconnectedAt: disconnections };
+  if (data.status === 'waiting') return { ...data, ...departure };
+
+  // Preserva a decisão anterior de timeout, inclusive na resolução tardia.
+  const deferred = buildDeferredTimeout(data, uid);
+  if (deferred?.terminal === true && deferred.status === 'interrupted') return { ...deferred, ...departure };
+  const expiredTimeout = !data.outcome ? computeExpiredTimeoutOutcome(data) : null;
+  const rejoinable = expiredTimeout ? true :
+    isNormalFinish(data) && !['abort', 'abandon'].includes(data.outcome?.type);
+  return {
+    ...data,
+    ...departure,
+    outcome: expiredTimeout || (rejoinable ? (data.outcome || null) : departureResult(data, side)),
+    rejoinable,
+    terminal: !rejoinable,
+    status: ['reconnect-declined', 'reconnect-failed'].includes(data.status) ?
+      data.status : 'interrupted',
+    reconnect: null,
+    interruptedBy: side,
+    departureKind: 'left',
+    interruptedAt: Date.now(),
+    drawOffer: null,
+    rematchOffer: null
+  };
+}
+
 // Define o resultado de uma saída conforme a existência de lances na partida
 export function departureResult(data, side) {
   if (data.outcome || data.match?.state?.gameOver) return data.outcome || null;
@@ -1430,11 +1992,7 @@ export function departureResult(data, side) {
   return ply > 0 ? { type: 'abandon', loser: side } : { type: 'abort', loser: side };
 }
 
-// Verifica, usando só dados já confirmados na sala (turnStartedAt e orçamento ancorados no servidor),
-// se o lado da vez já esgotou seu tempo. Nunca usa um valor futuro: compara o orçamento já salvo contra
-// o tempo decorrido desde a última âncora. O resultado é só uma estimativa local (Date.now() do
-// dispositivo que chama, ajustado pelo offset do servidor); a aceitação real de qualquer escrita de outcome:'timeout' é sempre reconferida
-// pelas regras do Firebase usando o `now` do próprio servidor — esta função nunca grava nada sozinha.
+// Estima expiração; o servidor decide.
 export function computeExpiredTimeoutOutcome(data) {
   const match = data?.match;
   if (!match || match.state?.gameOver) return null;
@@ -1445,8 +2003,7 @@ export function computeExpiredTimeoutOutcome(data) {
   return { type: 'timeout', loser };
 }
 
-// Encerra a sala somente quando ambas as presenças já foram baixadas pelo Firebase.
-// Não altera identidade, presença, rodada ou posição confirmada.
+// Encerra somente após a baixa das duas presenças.
 export function buildDeferredTimeout(current, uid) {
   if (!current || current.status !== 'ready' || current.outcome) return;
   const sides = ['white', 'black'];
@@ -1473,10 +2030,7 @@ export function buildDeferredTimeout(current, uid) {
   };
 }
 
-// Resolve, por conta própria, um timeout que ninguém publicou (ex.: os dois jogadores ficaram
-// desconectados no momento da expiração). Chamada ao entrar/reentrar numa sala. A escrita só é aceita
-// pelo Firebase se o cálculo acima realmente corresponder a uma expiração confirmada pelo relógio do
-// servidor — nunca é uma suposição aceita de graça.
+// Solicita timeout pendente ao entrar; o servidor valida a expiração.
 async function resolveExpiredTimeout(svc, path, initial) {
   let firstAttempt = true;
   try {
@@ -1522,7 +2076,7 @@ export function readOnlineTimeControl() {
   };
 }
 
-// Adiciona um estado ao replay online quando o número de lances ainda não foi registrado
+// Adiciona ao replay somente um ply ainda não registrado.
 export function appendOnlineReplaySnapshot(snapshots, state, ply) {
   if (!snapshots.some(snapshot => snapshot.moveHistory.length === ply)) {
     snapshots.push(structuredClone(state));
@@ -1540,12 +2094,13 @@ export function rebuildOnlineReplayHistory(snapshots, timeline) {
       item.state && Array.isArray(item.state.moveHistory))
     .sort((a, b) => a.ply - b.ply)
     .filter((item, index, items) => index === 0 || item.ply !== items[index - 1].ply)
-    .map(item => structuredClone(item.state));
+    .map(item => item.state);
+  const cloned = structuredClone(rebuilt);
   
-  if (localInitial && !rebuilt.some(snapshot => snapshot.moveHistory.length === 0)) {
-    rebuilt.unshift(localInitial);
+  if (localInitial && !cloned.some(snapshot => snapshot.moveHistory.length === 0)) {
+    cloned.unshift(localInitial);
   }
-  return rebuilt;
+  return cloned;
 }
 
 // Organiza os estados do replay por meio-lance, incluindo o estado final
@@ -1560,9 +2115,9 @@ export function buildOnlineReplayStates(snapshots, finalState) {
   return [...byPly.entries()].sort((a, b) => a[0] - b[0]).map(([, state]) => state);
 }
 
-// Reconstrói capturas ausentes nos estados do replay sem modificar os dados originais
-export function completeOnlineReplayCaptures(states) {
-  const result = structuredClone(states);
+// Reconstrói capturas sem alterar os estados originais.
+export function completeOnlineReplayCaptures(states, capturesOnly = false) {
+  const result = capturesOnly ? states.map(state => ({pieces: state.pieces, moveHistory: state.moveHistory, capturedPieces: state.capturedPieces})) : structuredClone(states);
   const accumulated = { white: [], black: [] };
   for (let i = 0; i < result.length; i++) {
     const state = result[i];

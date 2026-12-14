@@ -1,4 +1,4 @@
-# ♟️ Chess Gaming JS — v1.1.0
+# ♟️ Chess Gaming JS — v1.2.0
 
 Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e JavaScript.
 
@@ -8,91 +8,46 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 
 ## Funcionalidades
 
-- Xadrez clássico e Chess960, com seleção da posição inicial.
-- PvP local, PvP online via Firebase e jogador contra Engine Stockfish 19.
-- Relógio com incremento e controles de tempo: 1+0, 1+1, 2+1, 3+2, 5+0, 5+5, 10+0, 10+5 e 15+10.
-- Pré-moves nos modos compatíveis.
-- Histórico de lances, replay, análise de variantes e exportação FEN e PGN.
-- Estatísticas, partidas arquivadas e retomada de partidas salvas.
-- Importação de FEN por texto e PGN por arquivo ou texto, com replay e análise, sem contabilizar as partidas importadas nas estatísticas de resultados. Os relógios das partidas importadas exibem `--:--`.
-- Análise de lances, precisão, barra de avaliação e sugestões da Engine.
-- Animações e feedback visual dos movimentos.
+- Xadrez clássico e Chess960, com seleção da posição inicial
+- PvP local, PvP online via Firebase e jogador contra Engine Stockfish 19
+- Relógio com incremento e controles de tempo: 1+0, 1+1, 2+1, 3+2, 5+0, 5+5, 10+0, 10+5 e 15+10
+- Pré-moves nos modos compatíveis
+- Histórico de lances, replay, análise de variantes e exportação FEN e PGN
+- Estatísticas, partidas arquivadas e retomada de partidas salvas
+- Importação de FEN por texto e PGN por arquivo ou texto, com replay e análise. Partidas importadas não contam nas estatísticas e exibem `--:--` nos relógios
+- Análise de lances, precisão, barra de avaliação e sugestões da Engine
+- Animações e feedback visual dos movimentos
 
-## Segurança do PvP Online
+## Segurança e estabilidade do PvP Online
 
-A v1.1.0 introduz melhorias na segurança, integridade e estabilidade das partidas online:
+A v1.2.0 — Stability Update mantém o validador independente de lances e o relógio autoritativo. O relógio inicia no primeiro contato das brancas e continua durante desconexões. O jogo recupera estados confirmados após falhas de publicação e descarta operações antigas.
 
-- Endurecimento das regras de segurança do Firebase Realtime Database.
-- Validação independente dos movimentos recebidos.
-- Validação de identidade, turno, rodada e transições de estado.
-- Relógio autoritativo baseado no horário do servidor.
-- Proteção dos orçamentos temporais.
-- Tratamento de concorrência, desconexões, reconexões e timeout.
-- Detecção e invalidação de partidas inconsistentes.
-- Mitigação da aceitação indevida de estados e resultados forjados.
+As regras do Firebase restringem os campos, tipos e limites dos dados da partida. A confirmação REST verifica os resultados diretamente no servidor, sem depender do cache do SDK. São realizadas até três tentativas automáticas e silenciosas, com opção de tentar novamente em caso de falha persistente. Resultados provisórios não são contabilizados.
 
-A arquitetura atual combina regras declarativas do Firebase com validação independente dos movimentos pelo cliente.
+Uma divergência confirmada invalida a partida apenas no cliente afetado. A saída confirmada após o primeiro lance resulta em vitória por abandono para o adversário, com análise, exportação PGN e retorno ao menu, sem revanche. Antes do primeiro lance, a partida é abortada sem contabilização. O timeout mantém sua prioridade.
 
-Embora essa abordagem mitigue o impacto da vulnerabilidade originalmente identificada, permanecem limitações estruturais relacionadas à ausência de validação autoritativa da lógica do xadrez no servidor.
+Os diálogos de invalidação e abandono foram testados em navegador real. Os testes de segurança em produção registraram a rejeição de escritas indevidas pelas regras do Firebase.
 
-Consulte o [CHANGELOG.md](CHANGELOG.md) para conhecer as alterações implementadas, os resultados da auditoria e as limitações conhecidas.
+A saída voluntária registra a desconexão da própria sessão, evitando que a presença permaneça indevidamente ativa. A correção foi validada em partida real. A auditoria final da v1.2.0 registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
-## Testes automatizados
+Os resultados completos, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md). As alterações da versão estão no [CHANGELOG](CHANGELOG.md).
 
-O projeto inclui uma suíte de testes automatizados destinada à validação da lógica enxadrística, dos módulos, dos mecanismos de segurança e à identificação de regressões.
+## Testes
 
-### Executar os testes
+Execute `npm run test:quick` para testes rápidos ou `npm test` para a suíte local completa.
 
-Verificações rápidas:
+A auditoria de navegador e integração é executada pelo workflow manual [browser/audit test](.github/workflows/browser-audit.yml) no GitHub Actions.
 
-```bash
-npm run test:quick
-```
+Os demais comandos e detalhes da auditoria estão em [modules/README.md](modules/README.md).
 
-Suíte local completa:
+## Organização do projeto
 
-```bash
-npm test
-```
-
-Consulte [tests/README.md](tests/README.md) para os demais comandos, requisitos e limites de cobertura.
-
-## Auditoria de segurança — Firebase Emulator
-
-O diretório [audit-emulator/](audit-emulator/) contém a suíte de auditoria de segurança utilizada para verificar as regras do Firebase Realtime Database e os mecanismos de integridade das partidas PvP Online.
-
-A auditoria é executada em um ambiente local e isolado, utilizando o Firebase Emulator, sem acessar o banco de dados de produção.
-
-### Executar a auditoria
-
-A partir da raiz do projeto:
-
-```bash
-npm --prefix audit-emulator install
-npm run test:emulator
-```
-
-### Resultados da v1.1.0
-
-- 54 testes práticos aprovados, conforme o relato do projeto.
-- Zero falhas ou divergências detectadas na auditoria final do Firebase Emulator.
-- Oito testes inconclusivos de fronteira temporal.
-- Margem preventiva de 1500 ms preservada, com calibração sob diferentes condições de rede ainda não concluída.
-
-Os resultados da auditoria não constituem prova de ausência de vulnerabilidades. Os casos inconclusivos e os riscos residuais permanecem documentados.
-
-Consulte [audit-emulator/README.md](audit-emulator/README.md) para informações sobre a metodologia, os requisitos, os códigos de saída e as limitações da auditoria.
-
-## Documentação
-
-| Documento | Descrição |
-|---|---|
-| [CHANGELOG.md](CHANGELOG.md) | Histórico de alterações e limitações conhecidas. |
-| [tests/README.md](tests/README.md) | Documentação dos testes automatizados. |
-| [audit-emulator/README.md](audit-emulator/README.md) | Documentação da auditoria de segurança. |
-| [database.rules.json](database.rules.json) | Regras de segurança do Firebase Realtime Database. |
-| [Releases](https://github.com/Laturb7z/chess-gaming-js/releases) | Versões publicadas do projeto. |
-| [Issues](https://github.com/Laturb7z/chess-gaming-js/issues) | Registro de problemas, melhorias e investigações. |
+- `src/script/`: módulos da aplicação, separados por responsabilidade
+- `src/style/`: estilos da interface
+- `assets/`: peças, sons, aberturas e Stockfish
+- `modules/`: testes, auditorias e scripts auxiliares
+- `.github/workflows/`: auditoria automatizada
+- `database.rules.json`: regras de referência do Firebase, sincronizadas com a cópia do Emulator
 
 ## Tecnologias e créditos
 
@@ -115,4 +70,4 @@ Os componentes e arquivos de terceiros não estão abrangidos pela licença MIT 
 
 ---
 
-**Developed By Laturb7z (Vitor Almeida)**
+**- Developed By Laturb7z (Vitor Almeida)**

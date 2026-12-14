@@ -1,6 +1,11 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
 
-// Identidade local de uma publicação e comparação no formato persistido pelo Firebase.
+// Chess Gaming JS v1.2.0
+
+// Fingerprint próprio do módulo.
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
+
+// Identifica e compara publicações no formato persistido.
 export function createPublicationGate() {
   let active = null;
   return {
@@ -20,19 +25,45 @@ export function createPublicationGate() {
 }
 
 // Normaliza ambos para o mesmo formato, preservando a associação índice/valor.
-function normalize(value) {
-  if (value == null) return undefined;
-  if (typeof value !== 'object') return value;
-  const entries = Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, item]) => [key, normalize(item)]).filter(([, item]) => item !== undefined);
-  return entries.length ? Object.fromEntries(entries) : undefined;
+function isAbsent(value) {
+  return value == null || (typeof value === 'object' && Object.values(value).every(isAbsent));
 }
 export function samePublishedState(a, b) {
-  return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+  if (a === b) return true;
+  if (isAbsent(a)) return isAbsent(b);
+  if (isAbsent(b)) return false;
+  if (typeof a !== 'object' || typeof b !== 'object') return a === b;
+  for (const key of Object.keys(a)) {
+    if (!samePublishedState(a[key], Object.hasOwn(b, key) ? b[key] : undefined)) return false;
+  }
+  for (const key of Object.keys(b)) {
+    if (!Object.hasOwn(a, key) && !isAbsent(b[key])) return false;
+  }
+  return true;
 }
 
-// Classifica o retorno da transação sem confundir ausência de cache com rejeição.
-export async function runPublicationTransaction(run, update, isCurrent) {
+// Rebase apenas da âncora inicial; o CAS valida a base real.
+export function canRebaseInitialClock(current, initial, nextPly, firstAttempt) {
+  const cached = current?.match;
+  const confirmed = initial?.match;
+  return Boolean(firstAttempt && nextPly === 1 && cached?.ply === 0 &&
+    confirmed?.ply === 0 && cached.turn === 'white' && confirmed.turn === 'white' &&
+    Number.isFinite(cached.turnStartedAt) && cached.turnStartedAt >= 0 &&
+    Number.isFinite(confirmed.turnStartedAt) && confirmed.turnStartedAt > 0 &&
+    cached.turnStartedAt !== confirmed.turnStartedAt &&
+    samePublishedState({...current, match: {...cached, turnStartedAt: confirmed.turnStartedAt}}, initial));
+}
+
+// Reconhece permission_denied por código ou mensagem.
+function isPermissionDenied(error) {
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z]+/g, '_');
+  const code = normalize(error?.code);
+  if (code) return code.includes('permission_denied');
+  return normalize(error?.message).includes('permission_denied');
+}
+
+// Distingue rejeição, cache ausente e resultado incerto.
+export async function runPublicationTransaction(run, update, isCurrent, onError) {
   let reason = 'uncertain';
   try {
     const result = await run(current => {
@@ -47,7 +78,13 @@ export async function runPublicationTransaction(run, update, isCurrent) {
     return result.committed ? 'committed' : reason;
   } catch (error) {
     if (!isCurrent()) return 'obsolete';
+    if (isPermissionDenied(error)) {
+      console.warn('[PvP] Publicação rejeitada pelo servidor (permission_denied):', error);
+      try { onError?.(error, 'rejected'); } catch {} // instrumentação nunca derruba o fluxo real
+      return 'rejected';
+    }
     console.warn('[PvP] Publicação sem confirmação:', error);
+    try { onError?.(error, 'uncertain'); } catch {} // instrumentação nunca derruba o fluxo real
     return 'uncertain';
   }
 }

@@ -1,6 +1,12 @@
-// Code Made By Laturb7z | Vitor Almeida
+// Code Made By Laturb7z (Vitor Almeida)
 
-import { createPublicationGate, confirmsPublishedState } from "./systems/onlinePublication.js";
+// Chess Gaming JS v1.2.0
+
+// Identificação da build efetivamente carregada pelo navegador.
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
+
+import { expandOnlineTimeline, BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
+import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";
 import { createPremove } from './systems/premove.js';
 import { createLiveHistoryPreview } from './ui/liveHistoryPreview.js';
 import { createGameHistory, findReplayStateIndex, getReplayStartTarget, getReplayEndTarget, prepareReplayNavigation, getHistoryNavigationAvailability } from './systems/gameHistory.js';
@@ -15,7 +21,8 @@ import {
   rebuildOnlineReplayHistory,
   buildOnlineReplayStates,
   completeOnlineReplayCaptures,
-  serverNow
+  serverNow, instrumentLog,
+  BUILD_FINGERPRINT as LOBBY_BUILD_FINGERPRINT
 } from './systems/onlineLobby.js';
 import { capturedOriginalRookRight, normalizeChess960UciMove, createChess960CastlingAdapter, selectChess960CastlePlan } from "./chess960/chess960Integration.js";
 import { updateCapturedPiecesPanelsUI, renderMoveHistoryUI, scrollMoveHistoryToEnd, getNearestHistoryMove } from "./ui/capturedPiecesUI.js";
@@ -26,11 +33,11 @@ import { createEngineAssistance } from "./ai/engineAssistance.js";
 import { createArchiveMoveAnalysis } from "./ai/archiveMoveAnalysis.js";
 import { calculatePlayerAccuracy, getMoveFeedbackLabels } from './ai/moveFeedback.js';
 import { createBoardManager } from "./core/board.js";
-import { createStartPosition, validateSuccessor, matchesStartPosition, derivedGameFlags } from "./core/moveValidator.js";
+import { createStartPosition, validateSuccessor, matchesStartPosition, derivedGameFlags, boardOutcome } from "./core/moveValidator.js";
 import { normalizeChessSession, getChess960Position } from "./chess960/chess960.js";
 import { createGameMenu, updateFinishedOnlineActionsUI } from "./ui/gameMenu.js";
 import { createMoveHighlights, createBoardEffects, getBoardDisplacements } from "./ui/moveHighlights.js";
-import { createDrawRules } from "./core/drawRules.js";
+import { createDrawRules, BUILD_FINGERPRINT as DRAW_RULES_BUILD_FINGERPRINT } from "./core/drawRules.js";
 import { createPromotion } from "./core/promotion.js";
 import { createGameEnd } from "./core/gameEnd.js";
 import { createDragAndDrop } from "./ui/dragAndDrop.js";
@@ -72,8 +79,24 @@ import {
   isPromotionRow
 } from "./utils/additional.js";
 
+// Fingerprint identifica builds mistos, não autentica clientes.
+const BUILD_FINGERPRINTS_BY_MODULE = {
+  'chess-game.js': BUILD_FINGERPRINT,
+  'onlineLobby.js': LOBBY_BUILD_FINGERPRINT,
+  'onlinePublication.js': PUBLICATION_BUILD_FINGERPRINT,
+  'onlineTimeline.js': TIMELINE_BUILD_FINGERPRINT,
+  'drawRules.js': DRAW_RULES_BUILD_FINGERPRINT
+};
+{
+  const distinctValues = new Set(Object.values(BUILD_FINGERPRINTS_BY_MODULE));
+  if (distinctValues.size > 1) {
+    instrumentLog('build-fingerprint-mismatch', { fingerprints: BUILD_FINGERPRINTS_BY_MODULE });
+    console.warn('[PvP] Módulos críticos de publicação pertencem a builds diferentes:', BUILD_FINGERPRINTS_BY_MODULE);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', function() {
-  
+
   const chessboard = document.getElementById('chessboard');
   const boardEffects = createBoardEffects(chessboard);
   const liveHistoryPreview = createLiveHistoryPreview(chessboard);
@@ -213,24 +236,22 @@ document.addEventListener('DOMContentLoaded', function() {
   let onlineTimeControl = { initialTime: 600000, incrementTime: 0 };
   let onlineVariant = 'classic';
   let onlineChess960Position = 518;
-  // Posição reconstruída apenas com lances validados, o estado remoto nunca é confiado diretamente
   let onlineShadow = null;
   let onlineShadowBroken = false;
-  // Fica true quando o cliente detecta qualquer inconsistência de sincronização (estado do adversário
-  // inválido, próprio lance definitivamente rejeitado, ou conexão com o Firebase não confirmável).
-  // A partir daí, nenhum lance, premove, timeout, outcome, contabilização ou arquivamento é processado
-  // neste cliente até a sala/rodada ser reiniciada. Nenhuma escrita é feita no Firebase por causa disso.
+  let lastMoveOrigin = 'manual';
   let onlineMatchInvalidated = false;
-  // Leitura pontual (sem escrita) do estado atual da sala, usada apenas para reconciliar uma publicação
-  // própria cujo resultado ficou incerto (ex.: falha de conexão). Atribuída em onReady.
+  let onlineSyncBlocked = false;
+  let onlineSyncBlockedKind = null;
   let onlinePeekRoom = null;
-  // Incrementado a cada nova sala/rodada (e também ao sair/perder o adversário/reconectar) para que uma
-  // reconciliação assíncrona pendente de uma rodada anterior nunca seja aplicada a uma sala/rodada nova.
+  let onlineReconcile = null;
+  const RECONCILIATION_BACKOFF_DELAYS_MS = [1500, 3000];
   let onlineMatchGeneration = 0;
   const onlinePublication = createPublicationGate();
   let onlinePendingResult = null;
   
   function beginOnlinePublication() {
+    // Impede novas publicações manuais, premoves e estado inicial durante o bloqueio.
+    if (onlineSyncBlocked) return null;
     return onlinePublication.begin(onlineMatchGeneration, onlineRawRound);
   }
   
@@ -238,6 +259,57 @@ document.addEventListener('DOMContentLoaded', function() {
     return !onlineMatchInvalidated && onlinePublication.owns(context, onlineMatchGeneration);
   }
   
+  // Preserva o resultado confirmado antes de encerrar o contexto da sala.
+  function applyOnlineVoluntaryExit() {
+    gameOver = true;
+    stopClock();
+    onlinePublish = null;
+    onlinePeekRoom = null;
+    onlineReconcile = null;
+    onlineMatchGeneration++;
+    onlinePublication.reset();
+    onlinePendingResult = null;
+    onlinePendingOutcome = null;
+    onlineAction = null;
+    checkmateOverlay.hidden = true;
+    opponentLeftOverlay.hidden = true;
+    invalidMatchOverlay.hidden = true;
+    drawAgreementOverlay.hidden = true;
+    resignOverlay.hidden = true;
+    rematchOverlay.hidden = true;
+    reconnectOverlay.hidden = true;
+    opponentExitedOverlay.hidden = false;
+    updateDrawButton();
+    updateUndoButton();
+  }
+
+  // Aplica a interrupção depois dos resultados já confirmados.
+  function applyOnlineOpponentLeft() {
+    gameOver = true;
+    stopClock();
+    
+    onlinePublish = null;
+    onlinePeekRoom = null;
+    onlineReconcile = null;
+    onlineMatchGeneration++;
+    onlinePublication.reset();
+    onlinePendingResult = null;
+    onlinePendingOutcome = null;
+    onlineAction = null;
+    
+    checkmateOverlay.hidden = true;
+    invalidMatchOverlay.hidden = true;
+    drawAgreementOverlay.hidden = true;
+    resignOverlay.hidden = true;
+    rematchOverlay.hidden = true;
+    
+    opponentLeftOverlay.hidden = false;
+    opponentExitedOverlay.hidden = true;
+    
+    updateDrawButton();
+    updateUndoButton();
+  }
+
   function finishOnlinePublication(context) {
     if (!onlinePublication.finish(context, onlineMatchGeneration) || onlineMatchInvalidated) return;
     if (context.incoming) applyIncomingOnlineState(...context.incoming);
@@ -246,17 +318,13 @@ document.addEventListener('DOMContentLoaded', function() {
     if (onlinePublication.current()) return;
     resolvePendingOnlineOutcomeIfReady();
     if (gameOver && resultRegistered) void archivePendingFinishedGame();
-    // Em modo online, o fim por tempo nunca é decidido localmente: apenas reivindica a ação junto ao
-    // Firebase (submitOnlineAction('timeout')), que só é aceita se o servidor confirmar a expiração.
-    // O resultado de fato só é exibido quando esse outcome retornar via applyOnlineOutcome.
+    if (isVoluntaryAbandonmentPanel()) return;
+    if (context.departure === 'left') { applyOnlineVoluntaryExit(); return; }
+    if (context.departure === 'disconnected') { applyOnlineOpponentLeft(); return; }
+    // O servidor confirma o timeout antes de exibir o resultado.
     if (!gameOver && context.timeout && getClockState().remainingTime[context.timeout] <= 0) void submitOnlineAction('timeout');
   }
-  // Mesma lógica de retenção acima, mas para um outcome recebido do Firebase (empate combinado,
-  // abandono, desistência) que chegou enquanto uma publicação própria ainda estava em andamento.
   let onlinePendingOutcome = null;
-  // Número bruto da rodada da sala no Firebase (mesma numeração de match.round/peekRoomMatch().round).
-  // Mantido separado de gameRound (de uso geral, reutilizado por outros modos e por saveGameState/
-  // restoreGameState) justamente para nunca depender de um valor que pode ter outra origem.
   let onlineRawRound = 0;
   let confirmedOnlineClock = null;
   let pendingOnlineClockContact = false;
@@ -322,16 +390,20 @@ document.addEventListener('DOMContentLoaded', function() {
     if (pendingOnlineClockContact && match.ply === 0 && match.turnStartedAt === 0) requestOnlineClockStart();
     
     if (clock.clockRunning && clock.remainingTime[clock.activePlayer] <= 0) {
-      void submitOnlineAction('timeout');
+      const context = onlinePublication.current();
+      if (context) context.timeout = clock.activePlayer;
+      else void submitOnlineAction('timeout');
     }
   }
   
-  // Reinicia a posição validada e o estado de invalidação para a variante/rodada da sala
+  // Reinicia o estado validado da rodada.
   function resetOnlineShadow() {
     confirmedOnlineClock = null;
     pendingOnlineClockContact = false;
     onlineShadowBroken = false;
     onlineMatchInvalidated = false;
+    onlineSyncBlocked = false;
+    onlineSyncBlockedKind = null;
     onlineMatchGeneration++;
     onlinePublication.reset();
     onlinePendingResult = null;
@@ -342,26 +414,19 @@ document.addEventListener('DOMContentLoaded', function() {
       onlineShadow = null;
       onlineShadowBroken = true;
       console.error('[PvP] Validador indisponível:', error);
-      // Fail-closed: sem o validador, nenhum estado remoto pode ser conferido com segurança nesta
-      // sala/rodada. Em vez de aceitar tudo sem checagem (fail-open), bloqueia de imediato.
+      // Sem validador, bloqueia a partida.
       invalidateOnlineMatch('validador-indisponivel', String(error?.message || error));
     }
   }
   
-  // Lados cujo tempo realmente se esgotou no relógio LOCAL (nunca no do adversário, que não é confiável).
-  // Usado tanto para conferir o estado do adversário quanto para validar/reconciliar o próprio lance:
-  // antes, alguns desses pontos passavam ['white', 'black'] incondicionalmente para validateSuccessor,
-  // o que tratava os dois lados como sempre expirados e enfraquecia essa parte da checagem.
+  // Usa somente o relógio local confiável.
   function computeExpiredSides() {
     const local = getClockState();
     return ['white', 'black'].filter(side =>
       Number.isFinite(local.remainingTime[side]) && local.remainingTime[side] <= ONLINE_TIME_TOLERANCE);
   }
   
-  // Confere o estado recebido do adversário contra a posição validada e devolve uma cópia saneada.
-  // Fail-closed: se o validador estiver indisponível (onlineShadowBroken) ou sem posição de referência
-  // (onlineShadow ausente), NÃO há como conferir nada com segurança — a partida é bloqueada, em vez de
-  // aceitar o estado recebido sem checagem (fail-open, como esta função fazia antes).
+  // Sem shadow ou validador, rejeita o estado remoto.
   function verifyIncomingOnlineState(state, ply, timeline) {
     if (onlineShadowBroken || !onlineShadow) return { ok: false, reason: 'validador-indisponivel' };
     
@@ -395,7 +460,7 @@ document.addEventListener('DOMContentLoaded', function() {
       }
     }
     
-    // Relógio: o tempo próprio vem do relógio local e o do adversário não pode exceder o que ele tinha somado ao incremento
+    // Limita o tempo adversário ao orçamento anterior mais incremento.
     const local = getClockState();
     const mover = oppositeColor(shadow.turn);
     const increment = onlineTimeControl.incrementTime;
@@ -425,18 +490,15 @@ document.addEventListener('DOMContentLoaded', function() {
     return { ok: true, state: clean, timeline: gap, shadow };
   }
   
-  // Trava a partida apenas neste cliente após detectar uma inconsistência de sincronização.
-  // Não faz nenhuma escrita no Firebase: apenas congela relógios, bloqueia lances/premoves e
-  // impede qualquer contabilização (setGameResult/registerGameResult) ou arquivamento a partir daqui.
+  // Invalida localmente, sem escrita remota ou registro de resultado.
   function invalidateOnlineMatch(kind, detail = '') {
     if (onlineMatchInvalidated) return;
+    instrumentLog('invalidate-match', { kind, detail, side: onlineSide, ply: onlinePly,
+      pendingOutcome: onlinePendingOutcome?.outcome ?? null });
     onlineMatchInvalidated = true;
     onlinePublication.reset();
     console.warn('[PvP] Partida online invalidada:', kind, detail);
-    // Descarta qualquer resultado detectado localmente que ainda não tenha sido confirmado pelo
-    // Firebase: nada é consolidado em estatísticas/arquivo a partir de um estado agora inválido. Da
-    // mesma forma, descarta qualquer outcome oficial que estivesse retido aguardando essa publicação —
-    // uma partida invalidada não processa mais nenhum evento de encerramento da sala.
+    // Descarta resultados não confirmados e outcomes retidos.
     onlinePendingResult = null;
     onlinePendingOutcome = null;
     gameOver = true;
@@ -451,21 +513,49 @@ document.addEventListener('DOMContentLoaded', function() {
     const status = document.getElementById('online-room-status');
     if (status) {
       status.textContent = kind === 'conexao-incerta' ?
-        'Não foi possível confirmar sua conexão com o servidor. Saia da sala para encerrar.' :
-        'A partida foi invalidada por uma inconsistência de sincronização. Saia da sala para encerrar.';
+        'Não foi possível confirmar sua conexão com o servidor. Volte ao menu para encerrar.' :
+        kind === 'resultado-divergente' ?
+        'O resultado confirmado pelo servidor diverge do exibido localmente. Volte ao menu para encerrar.' :
+        'A partida foi invalidada por uma inconsistência de sincronização. Volte ao menu para encerrar.';
     }
     showInvalidMatchDialog(kind);
     updateDrawButton();
     updateUndoButton();
   }
   
-  // Restaura localmente a última posição confirmada pelo Firebase, sem nenhuma escrita remota.
-  // Retorna true se encontrou e restaurou um snapshot; false se não havia nenhuma referência confirmada
-  // disponível (nesse caso o chamador deve manter a partida bloqueada, nunca presumir uma posição).
-  // O fallback para a posição inicial (ply 0) só se aplica quando onlinePly também já está em 0 (ou
-  // seja, ESTAMOS de fato na inicialização, nenhum lance confirmado ainda): numa partida avançada sem
-  // nenhum snapshot confirmado no ply esperado, voltar silenciosamente para o início seria presumir uma
-  // posição completamente diferente da real, então o restante relata falha em vez disso.
+  // Bloqueia lances, mas preserva relógio e resultados oficiais.
+  function blockOnlineSync(kind, detail = '') {
+    instrumentLog('reconciliation-blocked-ui', { kind, detail, side: onlineSide, ply: onlinePly });
+    onlineSyncBlocked = true;
+    onlineSyncBlockedKind = kind;
+    // O lance otimista pode ter parado o relógio ao alternar o turno local.
+    if (confirmedOnlineClock) syncAuthoritativeOnlineClock(confirmedOnlineClock);
+    cancelDrag();
+    selectedPiece = null;
+    clearHighlightedSquares();
+    clearHighlightedSquaresCapture();
+    // Limpa premoves e cancela seu processamento.
+    premove.clear();
+    const status = document.getElementById('online-room-status');
+    if (status) {
+      status.textContent = kind === 'reconciliando' ?
+        'Sincronizando partida...' :
+        'Não foi possível confirmar a sincronização desta partida.';
+    }
+  }
+
+  // Encerra o bloqueio após recuperação ou resultado oficial.
+  function clearOnlineSyncBlock() {
+    if (!onlineSyncBlocked) return;
+    onlineSyncBlocked = false;
+    onlineSyncBlockedKind = null;
+    const status = document.getElementById('online-room-status');
+    if (status && gameMode === 'online' && !onlineMatchInvalidated && !gameOver) {
+      status.textContent = '';
+    }
+  }
+
+  // Restaura o snapshot confirmado; se ausente, mantém o bloqueio.
   function restoreLastConfirmedOnlineState() {
     const targetPly = Math.max(onlinePly, 0);
     let confirmed = onlineReplaySnapshots.find(item => item.moveHistory?.length === targetPly);
@@ -533,6 +623,8 @@ document.addEventListener('DOMContentLoaded', function() {
   
   // Verifica se o jogador pode realizar o lance neste turno
   const isOnlineTurn = () => canPlayOnlineTurn(gameMode, onlineSide, currentPlayer);
+  // Impede interação online sem depender de gameOver.
+  const isOnlineSyncBlocked = () => gameMode === 'online' && onlineSyncBlocked;
   
   // Publica somente o lance pertencente ao contexto criado antes da movimentação.
   async function publishOnlineTurn() {
@@ -546,6 +638,9 @@ document.addEventListener('DOMContentLoaded', function() {
         return;
       }
       const publishFn = onlinePublish;
+      // Captura e reinicia a origem antes dos guards.
+      const moveOrigin = lastMoveOrigin;
+      lastMoveOrigin = 'manual';
       const state = structuredClone(saveGameState());
       const ply = state.moveHistory.length;
       if (ply <= onlinePly || context.timeoutBeforeSwitch) {
@@ -560,17 +655,19 @@ document.addEventListener('DOMContentLoaded', function() {
         return;
       }
       let ok;
+      // Registra a causa final para distinguir rejeição recuperável de resultado incerto.
+      const detail = {};
       try {
-        ok = await publishFn(state, round, () => ownsOnlinePublication(context));
+        ok = await publishFn(state, round, () => ownsOnlinePublication(context), moveOrigin, detail);
       } catch (error) {
         console.error('[PvP] Falha ao enviar lance:', error);
-        await reconcileUnconfirmedOwnMove({ state, ply, round, ownStep, generation, uncertain: true });
+        await reconcileUnconfirmedOwnMove({ state, ply, round, ownStep, generation, uncertain: true, detail });
         return;
       }
       if (!ownsOnlinePublication(context)) return;
       if (ok === 'obsolete') return;
       if (ok !== 'committed') {
-        await reconcileUnconfirmedOwnMove({ state, ply, round, ownStep, generation, uncertain: ok !== 'rejected' });
+        await reconcileUnconfirmedOwnMove({ state, ply, round, ownStep, generation, uncertain: ok !== 'rejected', detail });
         return;
       }
       onlineShadow = ownStep.next;
@@ -598,8 +695,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   }
   
-  // Consolida de fato um resultado de fim de jogo (estatísticas + arquivamento), seja de imediato
-  // (modo local/computador, ou online já confirmado) seja depois de uma publicação online confirmar.
+  // Registra resultado e arquivo somente após confirmação.
   function consolidateGameResult(result) {
     let statsResult;
     if (gameMode === 'computer') {
@@ -619,7 +715,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   }
   
-  // Consolida um resultado que ficou retido em setGameResult() porque uma publicação online confirmou
+  // Consolida o resultado retido após confirmação online.
   function resolvePendingOnlineResult() {
     if (onlineMatchInvalidated || !onlinePendingResult) return;
     const pending = onlinePendingResult;
@@ -627,30 +723,39 @@ document.addEventListener('DOMContentLoaded', function() {
     consolidateGameResult(pending.result);
   }
   
-  // Se, enquanto uma publicação própria ainda estava pendente, um outcome oficial da sala (desistência,
-  // abandono, empate combinado) chegou do Firebase, ele fica retido em onlinePendingOutcome em vez de
-  // ser processado na hora — ver o guard dentro de onOutcome, no setupOnlineLobby abaixo. Isso evita
-  // misturar, na mesma janela, um resultado que este cliente ainda está tentando confirmar com um
-  // evento de encerramento que chegou do servidor para a sala inteira. Assim que o contexto da publicação é finalizado, este outcome retido é
-  // processado normalmente.
+  // Processa o resultado retido após liberar o gate.
   function resolvePendingOnlineOutcomeIfReady() {
     if (onlinePublication.current() || !onlinePendingOutcome) return;
     const pending = onlinePendingOutcome;
     onlinePendingOutcome = null;
-    applyOnlineOutcome(pending.outcome, pending.departureKind);
+    applyOnlineOutcome(pending.outcome, pending.departureKind, pending.ply);
   }
   
-  // Aplica de fato um outcome oficial recebido da sala (empate combinado, abandono, desistência,
-  // aborto). Extraído do callback onOutcome do setupOnlineLobby para poder ser chamado tanto na hora
-  // (quando não há publicação própria pendente) quanto depois, por resolvePendingOnlineOutcomeIfReady.
-  function applyOnlineOutcome(outcome, departureKind = 'disconnected') {
+  // Aplica o resultado oficial da sala.
+  function applyOnlineOutcome(outcome, departureKind = 'disconnected', confirmedPly = null) {
     if (gameMode !== 'online' || onlineLeaving || onlineOutcomeApplied || onlineMatchInvalidated || !outcome) return;
+    const valid = ['draw', 'abort'].includes(outcome.type) ||
+      (['timeout', 'abandon', 'resign'].includes(outcome.type) && ['white', 'black'].includes(outcome.loser));
+    if (!valid) return false;
+    if (departureKind === 'left' && outcome.type === 'abandon' &&
+        (!Number.isSafeInteger(confirmedPly) || confirmedPly <= 0 || confirmedPly !== onlinePly)) return false;
+    if (onlineSyncBlocked) {
+      // Não arquiva uma posição otimista nem um histórico remoto ainda não validado.
+      if (!Number.isInteger(confirmedPly) || confirmedPly !== onlinePly || !restoreLastConfirmedOnlineState()) {
+        onlinePendingOutcome = { outcome, departureKind, ply: confirmedPly };
+        return false;
+      }
+      onlinePendingResult = null;
+    }
+    if (gameOver && resultRegistered) {
+      onlineOutcomeApplied = true;
+      clearOnlineSyncBlock();
+      return true;
+    }
+    if (gameOver && outcome.type === 'timeout') return false;
     onlineOutcomeApplied = true;
-    if (gameOver && resultRegistered) return;
     if (outcome.type === 'timeout' && ['white', 'black'].includes(outcome.loser)) {
-      // Reaproveita integralmente a lógica já existente de resultado/som/painel/estatísticas do fim
-      // por tempo (handleTimeOut), agora disparada por um outcome já confirmado pelo servidor — nunca
-      // pela simples estimativa local do próprio relógio deste cliente.
+      // Executa o timeout apenas após confirmação do servidor.
       onlineOffer = null;
       drawAgreementOverlay.hidden = true;
       resignOverlay.hidden = true;
@@ -658,7 +763,8 @@ document.addEventListener('DOMContentLoaded', function() {
       handleTimeOut(outcome.loser);
       updateDrawButton();
       updateUndoButton();
-      return;
+      clearOnlineSyncBlock();
+      return true;
     }
     onlineOffer = null;
     gameOver = true;
@@ -674,7 +780,7 @@ document.addEventListener('DOMContentLoaded', function() {
       opponentLeftOverlay.querySelector('#opponent-left-title').textContent = 'PARTIDA ABORTADA';
       opponentLeftOverlay.querySelector('p').textContent =
         'Seu adversário saiu antes do primeiro lance. Nenhum resultado foi contabilizado.';
-      (departureKind === 'left' ? opponentExitedOverlay : opponentLeftOverlay).hidden = false;
+      opponentLeftOverlay.hidden = false;
     } else if (outcome.type === 'abandon' && ['white', 'black'].includes(outcome.loser)) {
       const winner = outcome.loser === 'white' ? 'black' : 'white';
       setGameResult(winner === 'white' ? '1-0' : '0-1',
@@ -683,7 +789,14 @@ document.addEventListener('DOMContentLoaded', function() {
       opponentLeftOverlay.querySelector('#opponent-left-title').textContent = 'VITÓRIA POR ABANDONO!';
       opponentLeftOverlay.querySelector('p').textContent =
         'Seu adversário abandonou a partida. Vitória registrada!';
-      (departureKind === 'left' ? opponentExitedOverlay : opponentLeftOverlay).hidden = false;
+      if (departureKind === 'left' && winner === onlineSide) {
+        opponentLeftOverlay.hidden = true;
+        opponentExitedOverlay.hidden = true;
+        document.getElementById('checkmate-title').textContent = 'VITÓRIA POR ABANDONO!';
+        checkmateWinner.textContent = 'A partida foi interrompida antes de sua conclusão. Sua vitória foi registrada.';
+        checkmateOverlay.hidden = false;
+        updateFinishedOnlineActions();
+      } else opponentLeftOverlay.hidden = false;
     } else if (outcome.type === 'resign' && ['white', 'black'].includes(outcome.loser)) {
       const winner = outcome.loser === 'white' ? 'black' : 'white';
       setGameResult(winner === 'white' ? '1-0' : '0-1',
@@ -693,73 +806,140 @@ document.addEventListener('DOMContentLoaded', function() {
     } else return;
     updateDrawButton();
     updateUndoButton();
+    clearOnlineSyncBlock();
+    return true;
   }
   
-  // Decide com segurança o que fazer quando o próprio lance não é confirmado de imediato pelo Firebase.
-  // Nunca escreve nada remotamente: no pior caso, apenas mantém a partida bloqueada neste cliente até
-  // que o jogador saia da sala.
-  async function reconcileUnconfirmedOwnMove({ state, ply, round, ownStep, generation, uncertain }) {
+  // Confirma o lance sem regredir o shadow ou repetir efeitos.
+  function applyRetroactivelyConfirmedOwnMove({ state, ply, ownStep, match, hasOutcome }) {
+    if (ply <= onlinePly) {
+      instrumentLog('reconciliation-confirmed-superseded', { side: onlineSide, ply, onlinePly });
+      return false;
+    }
+    onlineShadow = ownStep.next;
+    onlinePly = ply;
+    if (!hasOutcome) syncAuthoritativeOnlineClock(match);
+    appendOnlineReplaySnapshot(onlineReplaySnapshots, state, ply);
+    syncOnlineLiveCaptures();
+    resolvePendingOnlineResult();
+    return true;
+  }
+
+  // Uncertain não permite recuperar por ausência de confirmação.
+  async function reconcileUnconfirmedOwnMove({ state, ply, round, ownStep, generation, uncertain, detail }) {
     if (generation !== onlineMatchGeneration || onlineMatchInvalidated) return;
-    
-    if (!uncertain) {
-      // Rejeição definitiva: a própria transação já comparou as pré-condições contra o estado real do
-      // Firebase antes de desistir. Não há nada a reconsultar para decidir — restaura e bloqueia direto.
-      onlinePendingResult = null;
-      restoreLastConfirmedOnlineState();
-      invalidateOnlineMatch('lance-proprio-rejeitado');
+
+    if (!onlineReconcile) {
+      // Sem reconciliação disponível, mantém a proteção conservadora.
+      instrumentLog('reconciliation-restore-start', { side: onlineSide, ply: onlinePly, reason: 'sem-reconciliacao' });
+      const restoredFallback = restoreLastConfirmedOnlineState();
+      instrumentLog('reconciliation-restore-end', { side: onlineSide, ply: onlinePly, restored: restoredFallback });
+      invalidateOnlineMatch(uncertain ? 'conexao-incerta' : 'lance-proprio-rejeitado');
       return;
     }
-    
-    // uncertain === true: falha de comunicação, resultado genuinamente desconhecido até reconsultarmos
-    let roomSnapshot = null;
-    if (onlinePeekRoom) {
-      try {
-        roomSnapshot = await onlinePeekRoom();
-      } catch (error) {
-        console.error('[PvP] Falha ao reconsultar a sala:', error);
-        roomSnapshot = null;
+
+    // Exibe a sincronização até receber o veredito.
+    blockOnlineSync('reconciliando', uncertain ? 'uncertain' : (detail?.cause ?? 'rejected'));
+    const reconciliationDetail = { ...detail, uncertain, ...(uncertain ? { cause: null } : {}) };
+    let verdict = await onlineReconcile(reconciliationDetail);
+    // Descarta reconciliações de sessões obsoletas ou invalidadas.
+    if (generation !== onlineMatchGeneration || onlineMatchInvalidated) return;
+
+    // Cada retentativa reconsulta e reavalia o estado.
+    for (let attempt = 0; verdict.outcome === 'blocked' && attempt < RECONCILIATION_BACKOFF_DELAYS_MS.length; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, RECONCILIATION_BACKOFF_DELAYS_MS[attempt]));
+      if (generation !== onlineMatchGeneration || onlineMatchInvalidated) return;
+      instrumentLog('reconciliation-backoff-retry', { attempt: attempt + 1, previousReason: verdict.reason });
+      verdict = await onlineReconcile(reconciliationDetail);
+      if (generation !== onlineMatchGeneration || onlineMatchInvalidated) return;
+    }
+
+    const hasOutcome = Boolean(verdict.fresh?.outcome);
+
+    switch (verdict.outcome) {
+      case 'foreign-outcome': {
+        // Aplica o estado validado antes do resultado oficial.
+        onlinePendingResult = null;
+        const context = onlinePublication.current();
+        const match = verdict.fresh.match;
+        if (context && match?.state && verdict.connected && match.ply > onlinePly &&
+            (!context.incoming || context.incoming[1] < match.ply)) {
+          // Deixa a validação da timeline ao fluxo normal.
+          context.incoming = [match.state, match.ply, expandOnlineTimeline(match.timeline, match.state), match];
+        }
+        if (!onlinePendingOutcome && verdict.fresh.outcome) {
+          onlinePendingOutcome = { outcome: verdict.fresh.outcome, departureKind: verdict.fresh.departureKind, ply: match?.ply };
+        }
+        return;
+      }
+      case 'confirmed':
+      case 'confirmed-advanced': {
+        if (!ownStep) { blockOnlineSync('inconclusivo', 'confirmacao-sem-validador'); return; }
+        const applied = applyRetroactivelyConfirmedOwnMove({ state, ply, ownStep, match: verdict.fresh.match, hasOutcome });
+        clearOnlineSyncBlock();
+        if (applied) console.warn('[PvP] Lance confirmado após reconciliação, apesar da falta de confirmação imediata.');
+        // O listener aplica os lances posteriores já confirmados.
+        return;
+      }
+      case 'recovered': {
+        if (uncertain) { blockOnlineSync('sincronizacao-impossivel', 'publicacao-incerta'); return; }
+        // Só rejeição definitiva validada permite nova tentativa manual.
+        onlinePendingResult = null;
+        instrumentLog('reconciliation-restore-start', { side: onlineSide, ply: onlinePly, reason: 'recovered' });
+        const restoredRecovered = restoreLastConfirmedOnlineState();
+        instrumentLog('reconciliation-restore-end', { side: onlineSide, ply: onlinePly, restored: restoredRecovered });
+        // Libera somente após restaurar o snapshot confirmado.
+        if (!restoredRecovered) {
+          blockOnlineSync('sincronizacao-impossivel', 'falha-na-restauracao');
+          return;
+        }
+        if (verdict.fresh?.match) syncAuthoritativeOnlineClock(verdict.fresh.match);
+        clearOnlineSyncBlock();
+        instrumentLog('reconciliation-recovered-ui', { side: onlineSide, ply: onlinePly });
+        const status = document.getElementById('online-room-status');
+        if (status) status.textContent = 'Movimento não sincronizado. Não foi possível publicar seu movimento. Tente novamente.';
+        return;
+      }
+      case 'timeout': {
+        if (uncertain) { blockOnlineSync('sincronizacao-impossivel', 'publicacao-incerta'); return; }
+        onlinePendingResult = null;
+        if (!restoreLastConfirmedOnlineState()) {
+          blockOnlineSync('sincronizacao-impossivel', 'falha-na-restauracao');
+          return;
+        }
+        // Mantém o bloqueio até o timeout autoritativo.
+        if (verdict.fresh?.match) syncAuthoritativeOnlineClock(verdict.fresh.match);
+        blockOnlineSync('sincronizacao-impossivel', 'orcamento-esgotado');
+        return;
+      }
+      case 'obsolete': {
+        // Remove apenas a indicação visual da operação obsoleta.
+        clearOnlineSyncBlock();
+        return;
+      }
+      case 'invalidate': {
+        // Invalida divergências estruturais comprovadas.
+        instrumentLog('reconciliation-restore-start', { side: onlineSide, ply: onlinePly, reason: 'invalidate' });
+        const restoredInvalidate = restoreLastConfirmedOnlineState();
+        instrumentLog('reconciliation-restore-end', { side: onlineSide, ply: onlinePly, restored: restoredInvalidate });
+        invalidateOnlineMatch(verdict.reason === 'resultado-divergente' ? 'resultado-divergente' : 'lance-proprio-rejeitado', verdict.reason);
+        return;
+      }
+      case 'blocked':
+      default: {
+        // Mantém o bloqueio sem impedir resultados oficiais.
+        onlinePendingResult = null;
+        if (restoreLastConfirmedOnlineState() && confirmedOnlineClock) syncAuthoritativeOnlineClock(confirmedOnlineClock);
+        blockOnlineSync('sincronizacao-impossivel', verdict.reason);
+        return;
       }
     }
-    // A sala/rodada já mudou (saiu, revanche, reconexão), ou a partida já foi invalidada por outro
-    // motivo enquanto reconsultávamos: descarta, sem reaplicar nada a uma sala/rodada que não é mais esta.
-    if (generation !== onlineMatchGeneration || onlineMatchInvalidated) return;
-    
-    const match = roomSnapshot?.match;
-    const confirmed = Boolean(ownStep && confirmsPublishedState(roomSnapshot, round, ply, state));
-    
-    if (confirmed) {
-      // A reconsulta confirma, com o mesmo validador usado para o adversário, que o lance realmente
-      // foi salvo como publicado. Replica exatamente os efeitos do caminho de sucesso normal.
-      onlineShadow = ownStep.next;
-      onlinePly = Math.max(onlinePly, ply);
-      
-      if (!roomSnapshot.outcome) {
-        syncAuthoritativeOnlineClock(match);
-      }
-      
-      appendOnlineReplaySnapshot(onlineReplaySnapshots, state, ply);
-      syncOnlineLiveCaptures();
-      resolvePendingOnlineResult();
-      console.warn('[PvP] Lance confirmado após reconsulta, apesar da falha de comunicação inicial.');
-      return;
-    }
-    
-    if (!roomSnapshot) {
-      // Não foi possível confirmar nem a publicação nem a reconsulta: mantém a partida bloqueada
-      // sem presumir que o lance foi aceito ou rejeitado.
-      invalidateOnlineMatch('conexao-incerta');
-      return;
-    }
-    
-    // Rejeição confirmada: restaura a última posição válida localmente e bloqueia a partida
-    restoreLastConfirmedOnlineState();
-    invalidateOnlineMatch('lance-proprio-rejeitado');
   }
   
   // Atualiza o painel de capturas com os estados sincronizados da partida online
   function syncOnlineLiveCaptures() {
     if (gameMode !== 'online' || analysisMode || !onlineReplaySnapshots.length) return;
-    const states = completeOnlineReplayCaptures(onlineReplaySnapshots);
+    const states = completeOnlineReplayCaptures(onlineReplaySnapshots, true);
     const latest = states.at(-1);
     if (!latest?.capturedPieces) return;
     const current = gameHistory.getCapturedPieces();
@@ -799,6 +979,9 @@ document.addEventListener('DOMContentLoaded', function() {
       analysisMode,
       officialFinalState,
       importedArchive,
+      confirmedPGN: gameMode === 'online' && !analysisMode &&
+        (onlinePublication.current() || onlineSyncBlocked || onlineMatchInvalidated) ?
+        (onlineReplaySnapshots.find(snapshot => snapshot.moveHistory?.length === Math.max(onlinePly, 0)) ?? { moveHistory: [] }) : null,
       playerNames: gameMode === 'online' ? onlinePlayerNames : null,
       gameResult,
       chessVariant,
@@ -1569,15 +1752,15 @@ document.addEventListener('DOMContentLoaded', function() {
     handlePieceClick,
     handleSquareClick,
     
-    isGameOver: () => gameOver && !analysisMode,
+    isGameOver: () => (gameOver && !analysisMode) || isOnlineSyncBlocked(),
     
     isPromotionPending: () => isPromotionPending(),
-    // Arrastar o rei à própria casa c/g pode solicitar roque legal; toque apenas seleciona
+    // Arraste do rei a c/g pode solicitar roque; toque seleciona.
     canCastleInPlace: (piece, row, col) =>
       chessVariant === 'chess960' &&
       piece?.dataset.type?.startsWith('King-') &&
       Boolean(chess960CastlePlan(piece, row, col)),
-    // Arrastar rei à torre original solicita roque: clássico converte para c/g; Chess960 usa o plano
+    // Arraste à torre solicita roque clássico ou Chess960.
     resolveCastleDrop: (piece, targetSquare) => {
       if (!piece?.dataset.type?.startsWith('King-') || !targetSquare) return null;
       
@@ -1668,7 +1851,7 @@ document.addEventListener('DOMContentLoaded', function() {
   
   // Arquiva uma partida concluída que ainda não foi salva
   async function archivePendingFinishedGame() {
-    if (gameMode === 'online' && (onlineMatchInvalidated || onlinePublication.current())) return;
+    if (gameMode === 'online' && (onlineMatchInvalidated || onlineSyncBlocked || onlinePublication.current())) return;
     if (reviewingArchivedGame || analysisMode || !gameOver || gameResult === '*' || !resultRegistered) return;
     if (archiveInProgress) return archiveInProgress;
     const id = currentGameId;
@@ -1697,13 +1880,9 @@ document.addEventListener('DOMContentLoaded', function() {
   
   window.addEventListener('pagehide', () => { void archivePendingFinishedGame(); });
   
-  // Registra o resultado da partida e atualiza as estatísticas.
-  // No modo online, se este resultado foi detectado localmente enquanto o lance que o causou ainda
-  // está sendo publicado/reconciliado (onlinePublication.current()) — ou se a partida já foi
-  // invalidada —, a consolidação (estatísticas + arquivamento) fica retida até o Firebase confirmar o
-  // lance: ver evaluateGameState/publishOnlineTurn/consolidateGameResult/resolvePendingOnlineResult.
+  // Registra resultados somente após confirmação online.
   function setGameResult(result, termination = null) {
-    if (gameMode === 'online' && onlineMatchInvalidated) return;
+    if (gameMode === 'online' && (onlineMatchInvalidated || (onlineSyncBlocked && !onlineOutcomeApplied))) return;
     gameResult = result;
     if (termination !== null) gameTermination = termination;
     
@@ -1791,9 +1970,7 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       if (gameMode === 'online' && onlineMatchInvalidated) return;
       if (gameMode === 'online') {
-        // Nunca decide o fim por tempo sozinho: apenas reivindica a ação junto ao Firebase. O
-        // resultado só é exibido quando o outcome confirmado pelo servidor retornar via
-        // applyOnlineOutcome (que então chama handleTimeOut com o lado realmente validado).
+        // Solicita timeout; o resultado depende da confirmação do servidor.
         void submitOnlineAction('timeout');
         return;
       }
@@ -2067,8 +2244,7 @@ document.addEventListener('DOMContentLoaded', function() {
     </div>`;
   document.body.appendChild(reconnectOverlay);
   
-  // Diálogo exibido quando a partida é invalidada por uma inconsistência de sincronização (ver
-  // invalidateOnlineMatch). Segue o mesmo padrão visual dos demais avisos do PvP online.
+  // Diálogo de inconsistência da partida online.
   const invalidMatchOverlay = document.createElement('div');
   invalidMatchOverlay.className = 'checkmate-overlay';
   invalidMatchOverlay.hidden = true;
@@ -2077,15 +2253,18 @@ document.addEventListener('DOMContentLoaded', function() {
       <div class="checkmate-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
       <h2 id="invalid-match-title">PARTIDA INVALIDADA</h2>
       <p id="invalid-match-text">A partida foi bloqueada por uma inconsistência de sincronização.</p>
-      <button id="invalid-match-return" type="button"><i class="fa-solid fa-door-open"></i> Sair da sala</button>
+      <button id="invalid-match-return" type="button"><i class="fa-solid fa-house"></i> Voltar ao menu</button>
     </div>`;
   document.body.appendChild(invalidMatchOverlay);
-  
-  document.getElementById('invalid-match-return').addEventListener('click', () => {
-    document.getElementById('leave-online-room')?.click();
+  const invalidMatchReturn = document.getElementById('invalid-match-return');
+  invalidMatchReturn.addEventListener('click', () => {
+    if (onlineLeaving) return;
+    opponentExitDestination = 'pvp';
+    invalidMatchReturn.disabled = true;
+    returnToMainMenu();
   });
   
-  // Mostra o diálogo de partida invalidada, escondendo qualquer outro overlay online ativo
+  // Exibe a invalidação e oculta outros diálogos online.
   function showInvalidMatchDialog(kind) {
     opponentLeftOverlay.hidden = true;
     opponentExitedOverlay.hidden = true;
@@ -2098,11 +2277,13 @@ document.addEventListener('DOMContentLoaded', function() {
     const text = {
       'estado-adversario-invalido': 'O adversário enviou um estado de jogo inválido. Por segurança, a partida foi encerrada neste dispositivo e nenhum resultado foi registrado.',
       'lance-proprio-rejeitado': 'Seu lance não pôde ser confirmado pelo servidor e a sala ficou em um estado inconsistente. A partida foi encerrada por segurança e nenhum resultado foi registrado.',
-      'conexao-incerta': 'Não foi possível confirmar sua conexão com o servidor. Para evitar um resultado incorreto, a partida foi bloqueada. Verifique sua internet e saia da sala.',
-      'validador-indisponivel': 'Não foi possível validar o próprio lance com segurança. Por precaução, a partida foi bloqueada antes de aceitar qualquer novo estado do adversário.'
+      'conexao-incerta': 'Não foi possível confirmar sua conexão com o servidor. Para evitar um resultado incorreto, a partida foi bloqueada. Verifique sua internet e volte ao menu.',
+      'validador-indisponivel': 'Não foi possível validar o próprio lance com segurança. Por precaução, a partida foi bloqueada antes de aceitar qualquer novo estado do adversário.',
+      'resultado-divergente': 'O resultado exibido não correspondia ao confirmado pelo servidor. A partida foi encerrada neste dispositivo por segurança e nenhum resultado foi registrado.'
     } [kind] || 'A partida foi bloqueada por uma inconsistência de sincronização. Nenhum resultado foi registrado.';
     document.getElementById('invalid-match-title').textContent = title;
     document.getElementById('invalid-match-text').textContent = text;
+    invalidMatchReturn.disabled = false;
     invalidMatchOverlay.hidden = false;
   }
   
@@ -2163,9 +2344,15 @@ document.addEventListener('DOMContentLoaded', function() {
       document.getElementById('leave-online-room').click();
     });
   
+  // O painel de abandono explícito não oferece revanche.
+  function isVoluntaryAbandonmentPanel() {
+    return gameMode === 'online' && /venceram por abandono$/i.test(gameTermination) &&
+      document.getElementById('checkmate-title').textContent === 'VITÓRIA POR ABANDONO!';
+  }
+
   // Identifica o vencedor das partidas online pelo nome
   function updateOnlineWinnerText() {
-    if (gameMode !== 'online') return;
+    if (gameMode !== 'online' || isVoluntaryAbandonmentPanel()) return;
     
     const winner = gameResult === '1-0' ? 'white' :
       gameResult === '0-1' ? 'black' : null;
@@ -2193,7 +2380,8 @@ document.addEventListener('DOMContentLoaded', function() {
       restartGameLabel,
       restartGameIcon,
       restartGameBtn,
-      onlineReturnMenuBtn
+      onlineReturnMenuBtn,
+      allowOnlineRematch: !isVoluntaryAbandonmentPanel()
     });
   }
   
@@ -2234,6 +2422,7 @@ document.addEventListener('DOMContentLoaded', function() {
   document.addEventListener('chess:online-leave-failed', () => {
     onlineLeaving = false;
     onlineReturnMenuBtn.disabled = false;
+    invalidMatchReturn.disabled = false;
   });
   
   document.addEventListener('chess:show-finished-result', () => {
@@ -2677,7 +2866,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (Number.isFinite(state.initialTimeSetting)) initialTimeSetting = state.initialTimeSetting;
     if (Number.isFinite(state.incrementTimeSetting)) incrementTimeSetting = state.incrementTimeSetting;
     
-    // Recuperar o identificador original da partida. Manter compatibilidade com salvamentos antigos
+    // Recupera o ID da partida, inclusive de arquivos antigos.
     currentGameId =
       state.currentGameId ??
       state.gameId ??
@@ -2899,12 +3088,13 @@ document.addEventListener('DOMContentLoaded', function() {
       plan.rook.parentElement?.classList.add('chess960-castle-rook');
     }
   }
-  // Chess960: executa o roque ao clicar na torre original enquanto o rei correspondente estiver selecionado
+  // Solicita roque Chess960 ao selecionar a torre original.
   chessboard.addEventListener('click', event => {
     if (
       chessVariant !== 'chess960' ||
       !selectedPiece?.dataset.type?.startsWith('King-') ||
       (gameOver && !analysisMode) ||
+      isOnlineSyncBlocked() ||
       isPromotionPending() ||
       (!analysisMode && !isOnlineTurn()) ||
       (!analysisMode &&
@@ -2955,8 +3145,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }, true);
   
-  // Trata a seleção de uma peça pelo jogador
-  // Primeiro contato: solicita início único ao servidor, sem iniciar localmente.
+  // Solicita a âncora inicial ao selecionar uma peça.
   function requestOnlineClockStart() {
     if (gameMode !== 'online' || analysisMode || onlineSide !== 'white' || gameOver || onlineLeaving || onlineMatchInvalidated || onlinePly > 0 || confirmedOnlineClock?.turnStartedAt > 0) return;
     pendingOnlineClockContact = true;
@@ -2967,7 +3156,7 @@ document.addEventListener('DOMContentLoaded', function() {
   }, true);
 
   function handlePieceClick(event) {
-    if ((!analysisMode && gameMode === 'online' && onlinePublication.current()) || (gameOver && !analysisMode) || isPromotionPending() || (!analysisMode && !isOnlineTurn()) || (!analysisMode && gameMode === 'computer' && currentPlayer === computerColor())) return;
+    if ((!analysisMode && gameMode === 'online' && onlinePublication.current()) || (gameOver && !analysisMode) || isOnlineSyncBlocked() || isPromotionPending() || (!analysisMode && !isOnlineTurn()) || (!analysisMode && gameMode === 'computer' && currentPlayer === computerColor())) return;
     const clickedPiece = event.currentTarget;
     
     // Evita propagar clique no rei à casa de roque quando ele já está em c/g
@@ -3057,7 +3246,7 @@ document.addEventListener('DOMContentLoaded', function() {
   function handleSquareClick(event) {
     if (!analysisMode && gameMode === 'online' && (!confirmedOnlineClock || confirmedOnlineClock.ply !== onlinePly || confirmedOnlineClock.turnStartedAt <= 0)) return;
     if (!analysisMode && gameMode === 'online' && onlinePublication.current()) return;
-    if ((gameOver && !analysisMode) || isPromotionPending() || (!analysisMode && !isOnlineTurn()) || (!analysisMode && gameMode === 'computer' && currentPlayer === computerColor() && !aiBusy)) return;
+    if ((gameOver && !analysisMode) || isOnlineSyncBlocked() || isPromotionPending() || (!analysisMode && !isOnlineTurn()) || (!analysisMode && gameMode === 'computer' && currentPlayer === computerColor() && !aiBusy)) return;
     
     const clickedSquare = event.currentTarget;
     const clickedRow = parseInt(clickedSquare.dataset.row);
@@ -3960,7 +4149,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     if (gameMode === 'online' && !reviewingArchivedGame) {
-      if (!gameOver || onlineRematchOffer) return;
+      if (!gameOver || onlineRematchOffer || isVoluntaryAbandonmentPanel()) return;
       
       void submitOnlineAction('rematch');
       return;
@@ -3970,7 +4159,7 @@ document.addEventListener('DOMContentLoaded', function() {
   });
   
   setupOnlineLobby({
-    onReady: ({ side, playerNames, publishState, peekRoomMatch, onlineAction: performAction, timeControl, variant, chess960Position: position, round, hasMatch }) => {
+    onReady: ({ side, playerNames, publishState, peekRoomMatch, reconcilePublication, onlineAction: performAction, timeControl, variant, chess960Position: position, round, hasMatch }) => {
       onlineVariant = variant === 'chess960' ? 'chess960' : 'classic';
       onlineChess960Position = onlineVariant === 'chess960' &&
         Number.isInteger(position) && position >= 0 && position <= 959 ? position : 518;
@@ -4002,8 +4191,8 @@ document.addEventListener('DOMContentLoaded', function() {
       onlineSide = side;
       onlinePublish = publishState;
       onlinePeekRoom = peekRoomMatch ?? null;
-      // Preferencialmente usa a rodada real da sala (encaminhada pelo onlineLobby.js); só cai para 0
-      // se, por algum motivo, ela não vier — nunca presume que toda reconexão/entrada é sempre rodada 0.
+      onlineReconcile = reconcilePublication ?? null;
+      // Usa a rodada real da sala, com fallback para zero.
       onlineRawRound = Number.isInteger(round) ? round : 0;
       onlinePly = -1;
       onlinePublication.reset();
@@ -4041,9 +4230,10 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       
       applyIncomingOnlineState(state, ply, timeline, match);
+      resolvePendingOnlineOutcomeIfReady();
     },
     onRematch: offer => {
-      if (gameMode !== 'online' || onlineLeaving || onlineMatchInvalidated) return;
+      if (gameMode !== 'online' || onlineLeaving || onlineMatchInvalidated || isVoluntaryAbandonmentPanel()) return;
       const wasOffer = onlineRematchOffer;
       onlineRematchOffer = offer;
       if (!offer || offer.from === onlineSide) rematchOverlay.hidden = true;
@@ -4091,8 +4281,7 @@ document.addEventListener('DOMContentLoaded', function() {
       gameMenu.showGame();
       restartGameBtn.disabled = false;
       restartGameBtn.title = '';
-      // Mesma semente usada em onReady: sem isso, restoreLastConfirmedOnlineState() não teria
-      // nenhuma referência confirmada para esta rodada enquanto nenhum lance fosse publicado ainda.
+      // Preserva o snapshot confirmado inicial da rodada.
       onlineReplaySnapshots = [structuredClone(saveGameState())];
       onlineInitialReplayState = structuredClone(onlineReplaySnapshots[0]);
       if (onlineSide === 'white') void publishOnlineTurnInitial();
@@ -4108,67 +4297,36 @@ document.addEventListener('DOMContentLoaded', function() {
       updateDrawButton();
       updateUndoButton();
     },
-    // Se uma publicação própria ainda está pendente (onlinePublication.current()), este outcome fica
-    // retido e só é processado quando o gate liberar (resolvePendingOnlineOutcomeIfReady, chamado do
-    // `finally` de publishOnlineTurn) — em vez de aplicado na hora, misturado com uma consolidação de
-    // resultado que este cliente ainda está tentando confirmar com o Firebase.
-    onOutcome: (outcome, departureKind = 'disconnected') => {
+    // Retém o resultado oficial até liberar a publicação.
+    onOutcome: (outcome, departureKind = 'disconnected', ply = null) => {
       if (gameMode !== 'online' || onlineLeaving || onlineOutcomeApplied || onlineMatchInvalidated || !outcome) return;
       if (onlinePublication.current()) {
-        onlinePendingOutcome = { outcome, departureKind };
+        onlinePendingOutcome = { outcome, departureKind, ply };
         return;
       }
-      applyOnlineOutcome(outcome, departureKind);
+      applyOnlineOutcome(outcome, departureKind, ply);
     },
-    
+    onInvalidate: (kind, detail) => invalidateOnlineMatch(kind, detail),
+
     onVoluntaryExit: () => {
-      
-      gameOver = true;
-      stopClock();
-      onlinePublish = null;
-      onlinePeekRoom = null;
-      onlineMatchGeneration++;
-      onlinePublication.reset();
-      onlinePendingResult = null;
-      onlinePendingOutcome = null;
-      onlineAction = null;
-      checkmateOverlay.hidden = true;
-      opponentLeftOverlay.hidden = true;
-      invalidMatchOverlay.hidden = true;
-      drawAgreementOverlay.hidden = true;
-      resignOverlay.hidden = true;
-      rematchOverlay.hidden = true;
-      reconnectOverlay.hidden = true;
-      opponentExitedOverlay.hidden = false;
-      updateDrawButton();
-      updateUndoButton();
+      if (onlineMatchInvalidated || onlineLeaving || isVoluntaryAbandonmentPanel()) return;
+      const context = onlinePublication.current();
+      if (context && (onlinePendingOutcome || context.incoming?.[0]?.gameOver === true)) {
+        context.departure = 'left';
+        return;
+      }
+      applyOnlineVoluntaryExit();
     },
     onOpponentLeft: () => {
-      
-      gameOver = true;
-      stopClock();
-      
-      onlinePublish = null;
-      onlinePeekRoom = null;
-      onlineMatchGeneration++;
-      onlinePublication.reset();
-      onlinePendingResult = null;
-      onlinePendingOutcome = null;
-      onlineAction = null;
-      
-      checkmateOverlay.hidden = true;
-      invalidMatchOverlay.hidden = true;
-      drawAgreementOverlay.hidden = true;
-      resignOverlay.hidden = true;
-      rematchOverlay.hidden = true;
-      
-      opponentLeftOverlay.hidden = false;
-      opponentExitedOverlay.hidden = true;
-      
-      updateDrawButton();
-      updateUndoButton();
+      if (onlineMatchInvalidated || onlineLeaving || isVoluntaryAbandonmentPanel()) return;
+      const context = onlinePublication.current();
+      if (context && (onlinePendingOutcome || context.incoming?.[0]?.gameOver === true)) {
+        context.departure = 'disconnected';
+        return;
+      }
+      applyOnlineOpponentLeft();
     },
-    
+
     onReconnectPrompt: (context) => {
       if (context) onlineAction = context.onlineAction;
       showReconnect('prompt');
@@ -4179,6 +4337,7 @@ document.addEventListener('DOMContentLoaded', function() {
         onlineAction = context.onlineAction;
         onlinePublish = null;
         onlinePeekRoom = null;
+        onlineReconcile = null;
         onlineMatchGeneration++;
         onlinePublication.reset();
         onlinePendingResult = null;
@@ -4213,11 +4372,14 @@ document.addEventListener('DOMContentLoaded', function() {
       onlineSide = null;
       onlinePublish = null;
       onlinePeekRoom = null;
+      onlineReconcile = null;
       onlinePly = -1;
       onlineReplaySnapshots = [];
-      // Invalida qualquer reconciliação assíncrona pendente desta sala/rodada e limpa a flag de bloqueio
+      // Cancela reconciliações pendentes e limpa o bloqueio.
       onlineMatchGeneration++;
       onlineMatchInvalidated = false;
+      onlineSyncBlocked = false;
+      onlineSyncBlockedKind = null;
       onlinePublication.reset();
       onlinePendingResult = null;
       onlinePendingOutcome = null;
@@ -4325,6 +4487,12 @@ document.addEventListener('DOMContentLoaded', function() {
     } finally { onlineApplying = false; }
     
     syncAuthoritativeOnlineClock(match);
+
+    // Registra resultado do tabuleiro após validar o histórico.
+    if (receivedFinalResult && ply > 0 && verified.shadow && !onlineSyncBlocked && !resultRegistered && !onlinePublication.current()) {
+      const terminal = boardOutcome(verified.shadow);
+      if (terminal.over && terminal.result === gameResult) consolidateGameResult(gameResult);
+    }
     
     if (currentPlayer === onlineSide) premove.flush();
     else premove.refreshVisual();
@@ -4365,17 +4533,14 @@ document.addEventListener('DOMContentLoaded', function() {
           syncAuthoritativeOnlineClock(confirmedRoom.match);
         }
       } else if (status !== 'committed') {
-        // Rejeição definitiva do estado inicial: nada foi jogado ainda, então não há posição anterior
-        // para restaurar — só bloqueia a sala por segurança em vez de deixar o jogador tentar lances
-        // sobre uma sala cujo estado inicial nunca foi confirmado.
+        // Estado inicial rejeitado: bloqueia sem restaurar posição inexistente.
         console.warn('[PvP] Estado inicial não confirmado pelo Firebase.');
         invalidateOnlineMatch('lance-proprio-rejeitado', 'estado-inicial');
       }
     } catch (error) {
       console.error('[PvP] Estado inicial:', error);
       if (generation !== onlineMatchGeneration || onlineMatchInvalidated) return;
-      // Falha de comunicação no estado inicial: mesma política conservadora do restante do fluxo —
-      // não presumir sucesso, bloquear até o jogador sair e tentar novamente.
+      // Estado inicial incerto: bloqueia sem presumir sucesso.
       invalidateOnlineMatch('conexao-incerta', 'estado-inicial');
     } finally { finishOnlinePublication(context); }
   }
@@ -4386,7 +4551,7 @@ document.addEventListener('DOMContentLoaded', function() {
   const premove = createPremove({
     board: chessboard,
     getColor: () => gameMode === 'online' ? onlineSide : humanColor,
-    canQueue: () => (document.getElementById('enable-premove')?.checked ?? premoveEnabled) && !analysisMode && !gameOver && !isPromotionPending() &&
+    canQueue: () => (document.getElementById('enable-premove')?.checked ?? premoveEnabled) && !analysisMode && !gameOver && !isOnlineSyncBlocked() && !isPromotionPending() &&
       ((gameMode === 'online' && onlineSide && currentPlayer !== onlineSide && !onlineApplying && !onlineLeaving) ||
         (gameMode === 'computer' && currentPlayer === computerColor())),
     isValidTarget: (from, to) => {
@@ -4395,6 +4560,7 @@ document.addEventListener('DOMContentLoaded', function() {
       return canMovePiece(piece, to.row, to.col);
     },
     onInvalid: playilegalSound,
+    onDiagnostic: (event, data) => { if (gameMode === 'online') instrumentLog(event, { ...data, side: onlineSide, ply: onlinePly }); },
     getChess960CastleOrigins: () => {
       if (chessVariant !== 'chess960' || !Number.isInteger(chess960Position)) return null;
       const rank = getChess960Position(chess960Position);
@@ -4417,7 +4583,7 @@ document.addEventListener('DOMContentLoaded', function() {
       // Chess960: intenção aponta à torre, execução valida o roque e usa destino do rei
       const destination = castle && chessVariant === 'chess960' ? castle.kingTo : to;
       
-      // A captura condicional exige que o alvo adversário ainda esteja presente quando chegar a vez do jogador
+      // Captura condicional exige alvo presente no turno.
       if (blockedCapture) {
         const targetSquare = chessboard.querySelector(
           `:scope > [data-row="${destination.row}"][data-col="${destination.col}"]`
@@ -4441,12 +4607,15 @@ document.addEventListener('DOMContentLoaded', function() {
       selectedPiece = piece;
       piece.classList.add('selected');
       const playerBefore = currentPlayer;
+      // Marca a origem somente quando o premove é efetivado.
+      if (gameMode === 'online') lastMoveOrigin = 'premove';
       handleSquareClick({
         currentTarget: chessboard.querySelector(
           `:scope > [data-row="${destination.row}"][data-col="${destination.col}"]`
         ),
         explicitCastle
       });
+      if (currentPlayer === playerBefore && gameMode === 'online') lastMoveOrigin = 'manual';
       return currentPlayer !== playerBefore;
     }
   });

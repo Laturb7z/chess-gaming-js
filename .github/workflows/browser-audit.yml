@@ -1,14 +1,16 @@
-name: Browser audit — Phase 1
+# Code Made By Laturb7z (Vitor Almeida)
+
+name: browser/audit test
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  preflight:
+  audit_preflight_browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
       run:
-        working-directory: audit-emulator/browser
+        working-directory: modules/audit-emulator/browser
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,7 +21,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21.0.7+6'
+          java-version: '21'
       - name: Prepare dependencies (network allowed)
         run: |
           mkdir -p artifacts
@@ -39,9 +41,12 @@ jobs:
           java -version >> artifacts/versions.txt 2>&1
           npm ls --depth=0 >> artifacts/versions.txt
           cp package-lock.json artifacts/resolved-package-lock.json
+      - name: Verify schema closure (local interpreter)
+        working-directory: .
+        run: node modules/tests/schema-closure.mjs
       - name: Verify baseline
         working-directory: .
-        run: node scripts/build-fingerprint.mjs verify
+        run: node modules/scripts/build-fingerprint.mjs verify
       - name: Isolated browser and emulators
         shell: bash
         run: |
@@ -59,6 +64,141 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-audit-phase1
-          path: audit-emulator/browser/artifacts/
+          name: browser-audit-test
+          path: modules/audit-emulator/browser/artifacts/
+          if-no-files-found: warn
+
+  # Regressão histórica e diferencial em quatro emuladores descartáveis.
+  audit_preflight_integrated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: modules/audit-emulator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies (network allowed)
+        run: |
+          mkdir -p artifacts
+          if ! test -f package-lock.json; then
+            npm install --package-lock-only --ignore-scripts
+            cp package-lock.json artifacts/resolved-package-lock.json
+            printf '2\n' > artifacts/job-exit-code.txt
+            exit 2
+          fi
+          npm ci
+          npx --no-install firebase setup:emulators:database
+          node --version > artifacts/versions.txt
+          java -version >> artifacts/versions.txt 2>&1
+          npm ls --depth=0 >> artifacts/versions.txt
+      - name: Verify schema closure (local interpreter)
+        working-directory: .
+        run: node modules/tests/schema-closure.mjs
+      - name: Verify baseline (BUILD_FINGERPRINT, rules hash)
+        working-directory: .
+        run: node modules/scripts/build-fingerprint.mjs verify
+      - name: Verify integrated synchronization controls (local unit tests)
+        working-directory: .
+        run: node --test modules/audit-emulator/harness/scenarios/common.test.mjs
+      - name: Verify Phase 2A schema (local tests)
+        working-directory: .
+        run: node --test modules/tests/schema-phase2a.test.mjs
+      - name: Verify Phase 2B schema (local tests)
+        working-directory: .
+        run: node --test modules/tests/schema-phase2b.test.mjs
+      - name: Verify local regression suite
+        working-directory: .
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:quick | tee modules/audit-emulator/artifacts/local-quick-test.log
+      - name: Validate room maintenance (isolated Emulator)
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" CI=true FIREBASE_CLI_DISABLE_UPDATE_CHECK=true NO_PROXY=127.0.0.1,localhost npm run audit:rooms
+          ' 2>&1 | tee artifacts/rooms-emulator-test.log
+      - name: Verify baseline-rules fixture provenance
+        id: verify_fixture
+        run: |
+          expected='269b326c34c43bb8e247be48bebe9692e2d11ef1d8740401f95eb6b06bd2da68'
+          actual="$(sha256sum fixtures/database.rules.baseline.json | cut -d' ' -f1)"
+          test "$actual" = "$expected" || { echo "hash divergente da fixture de regras originais: $actual"; exit 1; }
+          expected_phase1='55f0a09f89ea840caa824f0861440539901d1f3639023df1e77f03234ec5efb1'
+          test "$(sha256sum fixtures/database.rules.phase1.json | cut -d' ' -f1)" = "$expected_phase1"
+          test "$(sha256sum fixtures/database.rules.phase2a.json | cut -d' ' -f1)" = "0dd3c597fccce06df4e4ca028ea0a1a2ead0425e020e43bc4877ab706a7948ed"
+      - name: Differential run — ORIGINAL rules (isolated network, expect ACCEPTANCE in C1/C2/C4/C5)
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh baseline
+          '
+          code=$?
+          exit "$code"
+      - name: Differential run — PHASE 1 baseline (isolated network, expect ACCEPTANCE in E1-E7)
+        if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh phase1
+          '
+          code=$?
+          exit "$code"
+      - name: Differential run — PHASE 2A baseline (isolated network, expect ACCEPTANCE in F probes)
+        if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh phase2a
+          '
+          code=$?
+          exit "$code"
+      - name: Differential run — CORRECTED rules / Fase 2B (isolated network, expect REJECTION in F probes)
+        if: ${{ !cancelled() && steps.verify_fixture.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          sudo --preserve-env=PATH,HOME,JAVA_HOME unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "'"$(id -un)"'" -- env PATH="$PATH" HOME="$HOME" JAVA_HOME="$JAVA_HOME" \
+              bash ./run-differential.sh corrected
+          '
+          code=$?
+          exit "$code"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integrated-audit-test
+          path: modules/audit-emulator/artifacts/
           if-no-files-found: warn
