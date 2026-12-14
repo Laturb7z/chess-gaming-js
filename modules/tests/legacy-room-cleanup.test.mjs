@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyRoom, inspectRooms, roomsFromBackup, unknownFields, emulatorClient, removeSelected, inspectProduction } from '../scripts/legacy-room-cleanup.mjs';
+import { classifyRoom, inspectRooms, roomsFromBackup, unknownFields, emulatorClient, removeSelected, inspectProduction, reviewLegacyRooms } from '../scripts/legacy-room-cleanup.mjs';
 
 const now = 1_800_000_000_000;
 const old = now - 10 * 86_400_000;
@@ -202,4 +202,49 @@ test('reconexão posterior à seleção impede remoção de sala recuperável', 
     backup: async () => {}, client: { read: async () => ({ value: { ...room, status: 'reconnecting' }, etag: 'v2' }),
       remove: async () => assert.fail('remoção indevida') } });
   assert.match(result[0].result, /preservada/);
+});
+
+
+test('revisão local não altera a classificação de salas antigas com presença ou dados incompletos', () => {
+  const active = { ...waiting(), status: 'ready' };
+  const stale = { ...waiting(), presence: { [white]: true } };
+  const incomplete = { ...waiting(), disconnectedAt: undefined };
+  const rooms = { ABC123: active, DEF456: stale, GHI789: incomplete };
+  const report = reviewLegacyRooms(rooms, rooms, { now });
+  assert.deepEqual(report.map(item => [item.kind, item.age, item.comparison]), [
+    ['keep', 'antiga', 'inalterada'], ['keep', 'antiga', 'inalterada'], ['review', 'antiga', 'inalterada']
+  ]);
+  assert.ok(!JSON.stringify(report).includes(white));
+  assert.deepEqual(report.map(item => item.kind), inspectRooms(rooms, { now }).map(item => item.kind));
+});
+
+test('comparação distingue mudanças e registros ausentes sem inferir inatividade', () => {
+  const rooms = { ABC123: waiting(), DEF456: { ...waiting(), createdAt: now - 1000, disconnectedAt: { [white]: now - 500 } }, GHI789: {} };
+  const report = reviewLegacyRooms(rooms, { ABC123: { ...waiting(), round: 1 }, DEF456: rooms.DEF456 }, { now });
+  assert.deepEqual(report.map(item => [item.age, item.comparison]), [['antiga', 'alterada'], ['recente', 'inalterada'], ['desconhecida', 'ausente no anterior']]);
+  assert.equal(reviewLegacyRooms(rooms, null, { now })[0].comparison, 'sem comparação');
+  assert.deepEqual(reviewLegacyRooms(null, null, { now }), []);
+  assert.throws(() => reviewLegacyRooms(rooms, [], { now }));
+});
+
+test('datas incoerentes e identificadores inválidos não são tratados como evidência', () => {
+  const report = reviewLegacyRooms({ ABC123: { ...waiting(), interruptedAt: now + 1 },
+    'private-key': { ...waiting(), match: { updatedAt: old - 1 } } }, null, { now });
+  assert.equal(report[0].age, 'desconhecida');
+  assert.equal(report[1].age, 'desconhecida');
+  assert.equal(report[1].id, '(identificador inválido)');
+});
+
+test('revisão de backups rejeita produção, Emulator e opções de exclusão', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('../scripts/legacy-room-cleanup.mjs', import.meta.url));
+  for (const args of [['--legacy-review'], ...['--production', '--emulator', '--apply', '--ids=ABC123', '--save=backup.json'].map(flag => ['--legacy-review', '--backup=inexistente.json', flag])]) {
+    const child = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+    assert.equal(child.status, 1);
+    assert.match(child.stderr, /Revisão de salas antigas exige backup local e somente leitura/);
+  }
+  const child = spawnSync(process.execPath, [script, '--production', '--previous=backup.json'], { encoding: 'utf8' });
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /Backup anterior exige --legacy-review/);
 });

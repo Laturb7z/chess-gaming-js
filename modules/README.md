@@ -230,7 +230,7 @@ A auditoria da revisão anterior registrou 175/175 resultados aprovados, sendo 4
 | Suíte rápida | Aprovada, código de saída 0 |
 | Confirmação terminal e saída voluntária (build atual) | 31/31 |
 | Infraestrutura de navegador — testes unitários | 28/28 |
-| Manutenção de salas — testes locais | 22/22 |
+| Manutenção de salas — testes locais | 26/26 |
 | Perft clássico e Chess960 | 12/12 |
 | Partidas simuladas | 420 |
 | Sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
@@ -324,6 +324,16 @@ npm run rooms:cleanup -- --ids=ABC123,DEF456 --save="$HOME/backup-salas-emulator
 A remoção exige confirmação interativa (`LIMPAR EMULATOR`), backup da seleção em um arquivo novo, releitura e exclusão condicional por ETag. Alterações concorrentes impedem a exclusão. O limite é de 25 salas por execução. Substitua os códigos de exemplo pelos códigos do relatório.
 
 Não use backups antigos para substituir a coleção atual. A exclusão em produção não está disponível.
+
+### Revisão de salas antigas
+
+Compare backups locais sem alterar o Firebase:
+
+```bash
+npm run rooms:inspect -- --legacy-review --backup=/caminho/atual.json --previous=/caminho/anterior.json
+```
+
+O backup anterior é opcional. Use o mesmo formato nos dois arquivos (`--rooms-only` para exportações da coleção). O relatório local indica a idade da última data registrada e se o registro mudou entre as exportações. Salas antigas ou inalteradas não são necessariamente inativas; a classificação de remoção não muda. Não publique backups nem o relatório com códigos de salas.
 
 ### Manutenção automatizada
 

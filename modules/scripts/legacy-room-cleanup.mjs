@@ -130,6 +130,24 @@ export function roomsFromBackup(data, roomsOnly = false) {
   return data.rooms;
 }
 
+// Compara backups locais sem alterar a elegibilidade para remoção.
+export function reviewLegacyRooms(rooms, previous = null, { now = Date.now(), days = DEFAULT_DAYS } = {}) {
+  const report = inspectRooms(rooms, { now, days });
+  if (previous !== null && !record(previous)) throw new Error('Backup anterior inválido.');
+  return report.map(({ id, kind, reason }) => {
+    const room = rooms[id];
+    const times = [room?.createdAt, room?.interruptedAt, room?.match?.updatedAt,
+      room?.match?.turnStartedAt === 0 ? undefined : room?.match?.turnStartedAt,
+      ...Object.values(record(room?.disconnectedAt) ? room.disconnectedAt : {})].filter(present);
+    const last = record(room) && timestamp(room.createdAt, now) &&
+      times.every(value => timestamp(value, now) && value >= room.createdAt) ? Math.max(...times) : null;
+    const age = last === null ? 'desconhecida' : now - last >= days * DAY ? 'antiga' : 'recente';
+    const comparison = previous === null ? 'sem comparação' : !own(previous, id) ? 'ausente no anterior' :
+      isDeepStrictEqual(room, previous[id]) ? 'inalterada' : 'alterada';
+    return { id: ROOM_ID.test(id) ? id : '(identificador inválido)', kind, reason, age, comparison };
+  });
+}
+
 // A inspeção remota não possui operações de escrita nem segue redirecionamentos.
 export async function inspectProduction(token, { days = DEFAULT_DAYS, now = Date.now(), fetchImpl = fetch } = {}) {
   if (typeof token !== 'string' || !token.trim() || /\s/.test(token)) throw new Error('Token OAuth ausente ou inválido.');
@@ -210,11 +228,11 @@ function parseArgs(args) {
   const flags = new Set();
   const values = new Map();
   for (const arg of args) {
-    if (['--emulator', '--production', '--rooms-only', '--apply', '--help'].includes(arg)) {
+    if (['--emulator', '--production', '--rooms-only', '--apply', '--legacy-review', '--help'].includes(arg)) {
       if (flags.has(arg)) throw new Error('Opção duplicada.');
       flags.add(arg);
     } else {
-      const match = /^--(backup|days|ids|save)=(.+)$/.exec(arg);
+      const match = /^--(backup|days|ids|save|previous)=(.+)$/.exec(arg);
       if (!match || values.has(match[1])) throw new Error('Opção inválida ou duplicada. Use --help.');
       values.set(match[1], match[2]);
     }
@@ -225,7 +243,7 @@ function parseArgs(args) {
 async function main() {
   const { flags, values } = parseArgs(process.argv.slice(2));
   if (flags.has('--help')) {
-    console.log('Inspeção: --backup=/caminho/backup.json [--rooms-only] [--days=7]\nEmulator: --emulator [--days=7]\nInspeção remota somente leitura: --production [--days=7] (ROOMS_ACCESS_TOKEN)\nLimpeza local: --emulator --apply --ids=ABC123,DEF456 --save=/caminho/backup-selecao.json');
+    console.log('Inspeção: --backup=/caminho/backup.json [--rooms-only] [--days=7]\nRevisão local: --legacy-review --backup=/caminho/atual.json [--previous=/caminho/anterior.json] [--rooms-only] [--days=7]\nEmulator: --emulator [--days=7]\nInspeção remota somente leitura: --production [--days=7] (ROOMS_ACCESS_TOKEN)\nLimpeza local: --emulator --apply --ids=ABC123,DEF456 --save=/caminho/backup-selecao.json');
     return;
   }
   const local = flags.has('--emulator');
@@ -233,6 +251,25 @@ async function main() {
   const source = values.get('backup');
   const days = Number(values.get('days') ?? DEFAULT_DAYS);
   if (!Number.isSafeInteger(days) || days < 1 || days > 3650) throw new Error('Prazo inválido (1 a 3650 dias).');
+  if (flags.has('--legacy-review')) {
+    if (!source || local || apply || flags.has('--production') || values.has('ids') || values.has('save')) throw new Error('Revisão de salas antigas exige backup local e somente leitura.');
+    const roomsOnly = flags.has('--rooms-only');
+    const current = roomsFromBackup(JSON.parse(await readFile(source, 'utf8')), roomsOnly);
+    const previousPath = values.get('previous');
+    const previous = previousPath ? (roomsFromBackup(JSON.parse(await readFile(previousPath, 'utf8')), roomsOnly) ?? {}) : null;
+    const report = reviewLegacyRooms(current, previous, { days });
+    console.log('Revisão local de salas — idade da última data registrada e comparação de backups.');
+    for (const item of report) console.log(`${item.id}: ${item.kind} | ${item.reason} | ${item.age} | ${item.comparison}`);
+    const counts = new Map();
+    for (const { kind, age, comparison } of report) {
+      const key = `${kind} | ${age} | ${comparison}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of counts) console.log(`${key}: ${count}`);
+    console.log(`Total: ${report.length}. Registros antigos ou inalterados não comprovam desconexão. Somente leitura.`);
+    return;
+  }
+  if (values.has('previous')) throw new Error('Backup anterior exige --legacy-review.');
   if (flags.has('--production')) {
     if (local || source || apply || flags.has('--rooms-only') || values.has('ids') || values.has('save')) throw new Error('Produção permite somente inspeção.');
     const report = await inspectProduction(process.env.ROOMS_ACCESS_TOKEN, { days });
