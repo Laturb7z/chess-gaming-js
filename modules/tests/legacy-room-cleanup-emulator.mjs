@@ -14,6 +14,12 @@ const session = 'a'.repeat(36);
 const candidate = { status: 'waiting', creatorSide: 'white', round: 0, createdAt: old,
   players: { white: { uid: 'test', sessionId: session, connected: false } }, presence: { [session]: false }, disconnectedAt: { [session]: old } };
 const active = { ...candidate, presence: { [session]: true } };
+const second = 'b'.repeat(36);
+const recoverable = { ...candidate, status: 'interrupted', terminal: false, rejoinable: true,
+  departureKind: 'left', interruptedBy: 'white', interruptedAt: old,
+  players: { ...candidate.players, black: { uid: 'test2', sessionId: second, connected: false } },
+  presence: { [session]: false, [second]: false }, disconnectedAt: { [session]: old, [second]: old },
+  match: { round: 0, ply: 12, updatedAt: old, state: { gameOver: true, gameResult: '1-0' } } };
 async function seed(id, room) {
   assert.match(id, /^[A-Z0-9]{6}$/);
   const response = await fetch(`http://127.0.0.1:9000/rooms/${id}.json?ns=demo-chess-audit&auth=owner`, {
@@ -26,14 +32,19 @@ try {
   await seed('AUD001', candidate);
   await seed('AUD002', active);
   await seed('AUD003', candidate);
+  await seed('AUD004', recoverable);
+  await seed('AUD005', { ...recoverable, disconnectedAt: { ...recoverable.disconnectedAt, [second]: now - 1000 } });
   const rooms = await client.list();
-  assert.deepEqual(inspectRooms(rooms, { now }).map(({ id, kind }) => [id, kind]).sort(), [['AUD001', 'candidate'], ['AUD002', 'keep'], ['AUD003', 'candidate']]);
+  assert.deepEqual(inspectRooms(rooms, { now }).map(({ id, kind }) => [id, kind]).sort(), [['AUD001', 'candidate'], ['AUD002', 'keep'], ['AUD003', 'candidate'], ['AUD004', 'candidate'], ['AUD005', 'keep']]);
   const path = join(dir, 'backup.json');
-  const results = await removeSelected({ client, rooms, ids: ['AUD001'], days: 7, now: () => now,
+  const results = await removeSelected({ client, rooms, ids: ['AUD001', 'AUD004'], days: 7, now: () => now,
     backup: saved => writeFile(path, JSON.stringify({ rooms: saved }), { flag: 'wx', mode: 0o600 }) });
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { rooms: { AUD001: candidate } });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { rooms: { AUD001: candidate, AUD004: recoverable } });
   assert.equal(results[0].result, 'removida');
   assert.equal((await client.read('AUD001')).value, null);
+  assert.equal(results[1].result, 'removida');
+  assert.equal((await client.read('AUD004')).value, null);
+  assert.notEqual((await client.read('AUD005')).value, null);
   assert.deepEqual((await client.read('AUD002')).value, active);
   const stale = await client.read('AUD003');
   await seed('AUD003', active);

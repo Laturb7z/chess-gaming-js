@@ -157,3 +157,49 @@ test('relatório remoto de coleção vazia não inventa motivos', async () => {
   const report = await inspectProduction('synthetic-token', { now, fetchImpl: async () => new Response('null') });
   assert.deepEqual(report, { days: 7, total: 0, keep: 0, review: 0, candidate: 0, byReason: [] });
 });
+
+const recoverableFinished = () => ({ ...terminal(), terminal: false, rejoinable: true,
+  departureKind: 'left', interruptedBy: 'white', outcome: undefined,
+  match: { round: 0, ply: 12, updatedAt: old, state: { gameOver: true, gameResult: '1-0' } } });
+
+test('sala recuperável encerrada por saída explícita expira somente após o prazo', () => {
+  const room = recoverableFinished();
+  assert.equal(classifyRoom('ABC123', room, { now }).reason, 'sala recuperável encerrada e expirada');
+  assert.equal(classifyRoom('ABC123', room, { now, days: 11 }).kind, 'keep');
+  assert.equal(classifyRoom('ABC123', room, { now: old + 7 * 86_400_000 - 1 }).kind, 'keep');
+  assert.equal(classifyRoom('ABC123', room, { now: old + 7 * 86_400_000 }).kind, 'candidate');
+  const recent = now - 1000;
+  for (const change of [{ disconnectedAt: { [white]: old, [black]: recent } }, { interruptedAt: recent },
+    { match: { ...room.match, updatedAt: recent } }]) assert.equal(classify({ ...room, ...change }), 'keep');
+});
+
+test('preserva reconexão, ofertas, presença e saídas não comprovadas na sala recuperável', () => {
+  const room = recoverableFinished();
+  for (const change of [{ status: 'ready' }, { status: 'reconnecting' }, { reconnect: {} }, { rematchOffer: {} },
+    { drawOffer: {} }, { departureKind: 'disconnected' }, { presence: { ...room.presence, [black]: true } },
+    { players: { ...room.players, black: { ...room.players.black, connected: true } } },
+    { disconnectedAt: { [white]: old } }, { interruptedAt: undefined }, { extra: true }]) {
+    assert.notEqual(classify({ ...room, ...change }), 'candidate');
+  }
+});
+
+test('sala recuperável exige partida e resultado coerentes na mesma rodada', () => {
+  const room = recoverableFinished();
+  for (const change of [{ match: undefined }, { match: { ...room.match, round: 1 } }, { match: { ...room.match, ply: 0 } },
+    { match: { ...room.match, state: { gameOver: false } } }, { match: { ...room.match, state: { gameOver: true } } },
+    { outcome: { type: 'resign', loser: 'white' } }, { outcome: { type: 'abandon', loser: 'black' } },
+    { players: { ...room.players, black: { ...room.players.black, uid: room.players.white.uid } } }]) {
+    assert.equal(classify({ ...room, ...change }), 'review');
+  }
+  for (const outcome of [{ type: 'draw' }, { type: 'resign', loser: 'black' }, { type: 'timeout', loser: 'black' }]) {
+    assert.equal(classify({ ...room, outcome, match: { ...room.match, state: { gameOver: false } } }), 'candidate');
+  }
+});
+
+test('reconexão posterior à seleção impede remoção de sala recuperável', async () => {
+  const room = recoverableFinished();
+  const result = await removeSelected({ rooms: { ABC123: room }, ids: ['ABC123'], days: 7, now: () => now,
+    backup: async () => {}, client: { read: async () => ({ value: { ...room, status: 'reconnecting' }, etag: 'v2' }),
+      remove: async () => assert.fail('remoção indevida') } });
+  assert.match(result[0].result, /preservada/);
+});

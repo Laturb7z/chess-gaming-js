@@ -40,7 +40,9 @@ export function classifyRoom(id, room, { now = Date.now(), days = DEFAULT_DAYS }
   const result = (kind, reason, fields = []) => ({ id, kind, reason, fields });
   if (!ROOM_ID.test(id) || !record(room)) return result('review', 'identificador ou registro inválido');
   const fields = unknownFields(room);
-  if (room.status === 'ready' || room.status === 'reconnecting' || room.rejoinable === true || present(room.reconnect)) {
+  const recoverableExit = room.status === 'interrupted' && room.rejoinable === true &&
+    room.terminal === false && room.departureKind === 'left';
+  if (room.status === 'ready' || room.status === 'reconnecting' || (room.rejoinable === true && !recoverableExit) || present(room.reconnect)) {
     return result('keep', 'partida ativa ou recuperável', fields);
   }
   if (present(room.drawOffer) || present(room.rematchOffer)) return result('keep', 'oferta pendente', fields);
@@ -67,6 +69,34 @@ export function classifyRoom(id, room, { now = Date.now(), days = DEFAULT_DAYS }
         present(room.match) || present(room.outcome) || room.terminal === true || present(room.interruptedAt)) {
       return result('review', 'sala em espera fora do fluxo esperado');
     }
+  } else if (recoverableExit) {
+    if (players.length !== 2 || players.some(([, player]) => player.connected !== false)) {
+      return result('keep', 'encerramento ou saída não comprovados');
+    }
+    const match = room.match;
+    const outcome = room.outcome;
+    const state = match?.state;
+    if (!['white', 'black'].includes(room.interruptedBy) || room.players.white.uid === room.players.black.uid ||
+        !Number.isSafeInteger(room.round) || room.round < 0 || !record(match) ||
+        (match.round ?? 0) !== room.round || !Number.isSafeInteger(match.ply) || match.ply < 1) {
+      return result('review', 'encerramento recuperável sem comprovação');
+    }
+    let outcomeResult = null;
+    if (present(outcome)) {
+      if (!record(outcome)) return result('review', 'resultado recuperável ausente ou inválido');
+      if (outcome.type === 'draw' && Object.keys(outcome).length === 1) outcomeResult = '1/2-1/2';
+      else if (['resign', 'timeout'].includes(outcome.type) && Object.keys(outcome).length === 2 && ['white', 'black'].includes(outcome.loser)) {
+        outcomeResult = outcome.loser === 'white' ? '0-1' : '1-0';
+      } else return result('review', 'resultado recuperável ausente ou inválido');
+    }
+    const stateResult = state?.gameOver === true ? state.gameResult : null;
+    if ((state?.gameOver === true && !['1-0', '0-1', '1/2-1/2'].includes(stateResult)) ||
+        (!outcomeResult && !stateResult) || (outcomeResult && stateResult && outcomeResult !== stateResult)) {
+      return result('review', 'resultado recuperável ausente ou inválido');
+    }
+    // Usa a atividade mais recente, nunca apenas a criação da sala.
+    times.push(room.interruptedAt, match.updatedAt);
+    if (present(match.turnStartedAt) && match.turnStartedAt !== 0) times.push(match.turnStartedAt);
   } else if (['interrupted', 'reconnect-failed', 'reconnect-declined'].includes(room.status)) {
     if (room.terminal !== true || room.rejoinable !== false || players.length !== 2 ||
         players.some(([, player]) => player.connected !== false)) return result('keep', 'encerramento ou saída não comprovados');
@@ -85,7 +115,7 @@ export function classifyRoom(id, room, { now = Date.now(), days = DEFAULT_DAYS }
     return result('review', 'datas ausentes, incoerentes ou futuras');
   }
   if (now - Math.max(...times) < days * DAY) return result('keep', 'prazo de inatividade não atingido');
-  return result('candidate', room.status === 'waiting' ? 'sala em espera expirada' : 'sala encerrada e inativa');
+  return result('candidate', room.status === 'waiting' ? 'sala em espera expirada' : recoverableExit ? 'sala recuperável encerrada e expirada' : 'sala encerrada e inativa');
 }
 
 export function inspectRooms(rooms, options) {

@@ -230,7 +230,7 @@ A auditoria da revisão anterior registrou 175/175 resultados aprovados, sendo 4
 | Suíte rápida | Aprovada, código de saída 0 |
 | Confirmação terminal e saída voluntária (build atual) | 31/31 |
 | Infraestrutura de navegador — testes unitários | 28/28 |
-| Manutenção de salas — testes locais | 18/18 |
+| Manutenção de salas — testes locais | 22/22 |
 | Perft clássico e Chess960 | 12/12 |
 | Partidas simuladas | 420 |
 | Sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
@@ -313,7 +313,7 @@ npm run test:rooms
 
 Use `--rooms-only` se o JSON tiver sido exportado diretamente da coleção `rooms/`. O prazo padrão é de sete dias de inatividade (`--days=7`). A inspeção classifica cada sala como `keep` (preservar), `review` (revisar) ou `candidate` (candidata à remoção).
 
-Salas ativas, recuperáveis, com jogadores presentes ou ofertas pendentes são preservadas. Campos desconhecidos nas estruturas fechadas pelas regras atuais e dados ambíguos exigem revisão. A classificação estrutural não executa todas as expressões de validação das regras Firebase.
+Salas ativas, com jogadores presentes, reconexão ou ofertas pendentes são preservadas. Salas recuperáveis podem ser candidatas após o prazo apenas se a partida estiver encerrada, a saída for explícita e ambos os jogadores estiverem desconectados, com datas e resultado coerentes. Campos desconhecidos nas estruturas fechadas pelas regras atuais e dados ambíguos exigem revisão. A classificação estrutural não executa todas as expressões de validação das regras Firebase.
 
 Com o Emulator de teste ativo, selecione apenas os códigos elegíveis:
 
