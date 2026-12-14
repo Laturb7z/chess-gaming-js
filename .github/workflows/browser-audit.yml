@@ -186,3 +186,37 @@ jobs:
           name: integrated-audit-test
           path: modules/audit-emulator/artifacts/
           if-no-files-found: warn
+
+  rooms_auth_validation:
+    if: github.ref == 'refs/heads/audit/browser-rev17' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.ROOMS_WIF_PROVIDER }}
+          service_account: ${{ vars.ROOMS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_lifetime: '300s'
+          access_token_scopes: 'https://www.googleapis.com/auth/firebase.database,https://www.googleapis.com/auth/userinfo.email'
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Inspect rooms (read-only)
+        env:
+          ROOMS_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -o pipefail
+          npm run rooms:inspect -- --production | tee -a "$GITHUB_STEP_SUMMARY"
