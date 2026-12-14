@@ -40,7 +40,7 @@ O teste original de segurança foi repetido em produção, com escrita indevida 
 
 A investigação inicial registrou 8/8 verificações sintéticas e 8/8 verificações REST no Emulator. Os testes de confirmação terminal também cobrem o tratamento da saída, a confirmação do resultado e as ações do painel.
 
-A auditoria de navegador e a auditoria integrada foram aprovadas antes da consolidação da v1.2.0. A correção da presença na saída voluntária também foi validada em partida real. Os dados estão na seção [Resultados](#resultados).
+A auditoria de navegador e a auditoria integrada foram aprovadas na build final da v1.2.0. A correção da presença na saída voluntária também foi validada em partida real. Os dados estão na seção [Resultados](#resultados).
 
 A comparação de observações terminais locais e a correlação de identidade na classificação de divergências possuem limitações conhecidas.
 
@@ -220,9 +220,9 @@ As letras identificam os grupos de testes e os números identificam os casos. `p
 
 ## Resultados
 
-### Auditoria consolidada — evidências históricas
+### Auditoria consolidada da v1.2.0
 
-A auditoria registrada nos artifacts deste pacote obteve 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
+A auditoria final registrada nos artifacts deste pacote obteve 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados. Os dois jobs da [execução 44](https://github.com/Laturb7z/chess-gaming-js/actions/runs/49228577037) terminaram com sucesso.
 
 | Verificação | Resultado |
 | --- | --- |
@@ -258,22 +258,16 @@ O total consolidado inclui resultados comparativos dos quatro conjuntos de regra
 | Validação pós-implantação | 9/9 escritas indevidas rejeitadas em produção |
 | Presença na saída voluntária | Validada em partida real |
 
-Na v1.2.0, a suíte rápida e a suíte estendida foram concluídas localmente, ambas com código de saída 0. A execução final da auditoria de navegador, da auditoria integrada e da manutenção no Emulator deve ser confirmada no GitHub Actions antes da publicação da versão.
+Na v1.2.0, a suíte rápida e a suíte estendida foram concluídas localmente, ambas com código de saída 0. A auditoria final no GitHub Actions também aprovou a suíte rápida e a manutenção no Emulator, incluindo classificação, backup, exclusão condicional e preservação após alteração concorrente.
 
 ### Evidências
 
-Os artifacts correspondem à auditoria anterior à correção da presença na saída voluntária, incluindo os ajustes dos cenários D5, C6 e C5.
+Os dois artifacts de teste correspondem à auditoria final da v1.2.0 (execução 44, commit `ead548941ce22832caf47a40a9010dc8b9f6987d`). O arquivo de referência histórico permanece separado.
 
 - [browser-audit-test.zip](audit-emulator/browser/evidence/browser-audit-test.zip): 45 resultados aprovados, sem resultados ausentes, duplicados ou inesperados. PB05 e PB06 foram aprovados nas execuções complementares.
 - [integrated-audit-test.zip](audit-emulator/evidence/integrated-audit-test.zip): 130 resultados aprovados nos grupos A–F. Os quatro conjuntos de regras terminaram com código de saída 0. P08 e P10 passaram com os emuladores ativos.
 
-O artifact de navegador corresponde ao fingerprint anterior abaixo e ao hash das regras da Fase 2B. As auditorias posteriores à correção da presença foram aprovadas; as evidências incluídas aqui são históricas. A revalidação integrada do fingerprint da v1.2.0 deve ser realizada pelo workflow manual.
-
-**BUILD_FINGERPRINT das evidências anteriores:**
-
-```
-c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785
-```
+O relatório consolidado de navegador tem código de saída 0. A execução principal registrou 43 aprovações e dois casos não executáveis (PB05 e PB06), ambos aprovados nas execuções complementares. Não houve violações de isolamento registradas. Na auditoria integrada, os controles P08 e P10 foram aprovados com os emuladores ativos, após a etapa preliminar sem emuladores. O fingerprint e o hash das regras nos relatórios de navegador correspondem à build final.
 
 **BUILD_FINGERPRINT da v1.2.0:**
 

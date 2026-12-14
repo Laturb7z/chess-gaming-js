@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.2.0 — Stability Update
+## v1.2.0 — Stability Update 2026-12-14
 
 ### Organização e manutenção
 
@@ -30,7 +30,7 @@
 
 ### Validação e limitações
 
-- Auditoria consolidada da revisão anterior: 175/175 resultados aprovados (45 de navegador e 130 integrados)
+- Auditoria final da v1.2.0: 175/175 resultados aprovados (45 de navegador e 130 integrados), com manutenção local no Emulator aprovada
 - Revalidação integrada no Termux: 42/42
 - Testes em produção: 9/9 escritas indevidas rejeitadas
 - Invalidação local, resultados legítimos, abandono e baixa de presença na saída voluntária testados em navegador real

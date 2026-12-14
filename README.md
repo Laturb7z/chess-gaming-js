@@ -28,7 +28,7 @@ Uma divergência confirmada invalida a partida apenas no cliente afetado. A saí
 
 Os diálogos de invalidação e abandono foram testados em navegador real. Os testes de segurança em produção registraram a rejeição de escritas indevidas pelas regras do Firebase.
 
-A saída voluntária registra a desconexão da própria sessão, evitando que a presença permaneça indevidamente ativa. A correção foi validada em partida real. A auditoria anterior registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
+A saída voluntária registra a desconexão da própria sessão, evitando que a presença permaneça indevidamente ativa. A correção foi validada em partida real. A auditoria final da v1.2.0 registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
 Os resultados completos, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md). As alterações da versão estão no [CHANGELOG](CHANGELOG.md).
 
@@ -39,8 +39,6 @@ Execute `npm run test:quick` para testes rápidos ou `npm test` para a suíte lo
 A auditoria de navegador e integração é executada pelo workflow manual [browser/audit test](.github/workflows/browser-audit.yml) no GitHub Actions.
 
 Os demais comandos e detalhes da auditoria estão em [modules/README.md](modules/README.md).
-
-A manutenção de salas permite inspecionar e comparar backups locais. A exclusão seletiva pela ferramenta é restrita ao Firebase Emulator. Consulte [modules/README.md](modules/README.md) para os comandos.
 
 ## Organização do projeto
 
