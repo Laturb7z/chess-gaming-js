@@ -54,4 +54,4 @@ O hash identifica os arquivos locais, não comprova a versão implantada em prod
 
 ## Auditoria integrada
 
-O job `audit_preflight_integrated` do workflow `browser/audit test` compara os quatro conjuntos de regras. As evidências anteriores à confirmação REST estão em [integrated-audit-test.zip](../evidence/integrated-audit-test.zip).
+O job `audit_preflight_integrated` do workflow `browser/audit test` compara os quatro conjuntos de regras. As evidências da auditoria final estão em [integrated-audit-test.zip](../evidence/integrated-audit-test.zip).

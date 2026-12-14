@@ -275,9 +275,6 @@ button:focus-visible {
   background: var(--surface);
   color: #fff;
   border-radius: 8px;
-}
-
-.move-history {
   padding: 8px 10px;
 }
 

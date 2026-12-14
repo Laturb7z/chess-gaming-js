@@ -1,5 +1,6 @@
 node_modules/
 modules/audit-emulator/browser/generated/
 modules/audit-emulator/browser/artifacts/
+modules/audit-emulator/artifacts/
 *-debug.log
 .firebase/

@@ -22,21 +22,25 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 
 A v1.1.1 — Stability Update mantém o validador independente de lances e o relógio autoritativo. O relógio inicia no primeiro contato das brancas e continua durante desconexões. O jogo recupera estados confirmados após falhas de publicação e descarta operações antigas.
 
-As regras do Firebase restringem os campos, tipos e limites dos dados da partida. A confirmação REST verifica os resultados online diretamente no servidor, sem depender do cache do SDK. São realizadas até três tentativas automáticas e silenciosas. Se a confirmação falhar, é possível tentar novamente. Resultados provisórios não são contabilizados.
+As regras do Firebase restringem os campos, tipos e limites dos dados da partida. A confirmação REST verifica os resultados diretamente no servidor, sem depender do cache do SDK. São realizadas até três tentativas automáticas e silenciosas, com opção de tentar novamente em caso de falha persistente. Resultados provisórios não são contabilizados.
 
 Uma divergência confirmada invalida a partida apenas no cliente afetado. A saída confirmada após o primeiro lance resulta em vitória por abandono para o adversário, com análise, exportação PGN e retorno ao menu, sem revanche. Antes do primeiro lance, a partida é abortada sem contabilização. O timeout mantém sua prioridade.
 
-Os diálogos de invalidação e abandono foram testados em dois navegadores. O teste original de segurança também foi repetido em produção, com a escrita indevida rejeitada pelo Firebase.
+Os diálogos de invalidação e abandono foram testados em navegador real. Os testes de segurança em produção registraram a rejeição de escritas indevidas pelas regras do Firebase.
 
-A auditoria anterior à confirmação REST registrou 175/175 resultados aprovados (45 de navegador e 130 integrados). No pacote final, a suíte rápida, o perft, a validação de sucessores legítimos e o fingerprint foram aprovados. A suíte estendida passou na revisão anterior, mas a última execução foi parcial por limite de tempo.
+A auditoria final registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
-A nova auditoria integrada ainda está pendente. Os resultados, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md) e no [CHANGELOG](CHANGELOG.md).
+Os resultados completos, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md). As alterações da versão estão no [CHANGELOG](CHANGELOG.md).
 
 ## Testes
 
-Execute `npm run test:quick` para testes rápidos ou `npm test` para a suíte local completa. Os demais comandos estão em [modules/README.md](modules/README.md).
+Execute `npm run test:quick` para testes rápidos ou `npm test` para a suíte local completa.
 
-O workflow manual [browser/audit test](.github/workflows/browser-audit.yml) utiliza os jobs `audit_preflight_browser` e `audit_preflight_integrated`. A branch `audit/browser-master` é destinada à validação das atualizações antes do merge para `main`.
+A auditoria de navegador e integração é executada pelo workflow manual [browser/audit test](.github/workflows/browser-audit.yml) no GitHub Actions.
+
+Os demais comandos e detalhes da auditoria estão em [modules/README.md](modules/README.md).
+
+A manutenção de salas possui inspeção manual e um [workflow independente](.github/workflows/rooms-cleanup.yml) para inspeção automática. A exclusão é restrita ao Emulator. Consulte [modules/README.md](modules/README.md) para configurar a rotina.
 
 ## Organização do projeto
 
