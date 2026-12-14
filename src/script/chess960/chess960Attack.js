@@ -1,6 +1,6 @@
 // Code Made By Laturb7z (Vitor Almeida)
 
-// Chess Gaming JS v1.1.1
+// Chess Gaming JS v1.2.0
 
 // Detecção de casas atacadas para o roque no Chess960, sem modificar o DOM
 export function isChess960SquareAttacked(row, col, attackerColor, at) {

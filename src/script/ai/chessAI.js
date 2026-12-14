@@ -1,6 +1,6 @@
 // Code Made By Laturb7z (Vitor Almeida)
 
-// Chess Gaming JS v1.1.1
+// Chess Gaming JS v1.2.0
 
 // Gerencia a comunicação com a Engine para o funcionamento do Stockfish
 export function createChessAI({

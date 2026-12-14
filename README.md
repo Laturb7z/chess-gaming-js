@@ -1,4 +1,4 @@
-# ♟️ Chess Gaming JS — v1.1.1
+# ♟️ Chess Gaming JS — v1.2.0
 
 Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e JavaScript.
 
@@ -20,7 +20,7 @@ Jogo de xadrez para navegadores móveis e desktop, desenvolvido com HTML, CSS e 
 
 ## Segurança e estabilidade do PvP Online
 
-A v1.1.1 — Stability Update mantém o validador independente de lances e o relógio autoritativo. O relógio inicia no primeiro contato das brancas e continua durante desconexões. O jogo recupera estados confirmados após falhas de publicação e descarta operações antigas.
+A v1.2.0 — Stability Update mantém o validador independente de lances e o relógio autoritativo. O relógio inicia no primeiro contato das brancas e continua durante desconexões. O jogo recupera estados confirmados após falhas de publicação e descarta operações antigas.
 
 As regras do Firebase restringem os campos, tipos e limites dos dados da partida. A confirmação REST verifica os resultados diretamente no servidor, sem depender do cache do SDK. São realizadas até três tentativas automáticas e silenciosas, com opção de tentar novamente em caso de falha persistente. Resultados provisórios não são contabilizados.
 
@@ -28,7 +28,7 @@ Uma divergência confirmada invalida a partida apenas no cliente afetado. A saí
 
 Os diálogos de invalidação e abandono foram testados em navegador real. Os testes de segurança em produção registraram a rejeição de escritas indevidas pelas regras do Firebase.
 
-A auditoria anterior à correção da presença na saída voluntária registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
+A saída voluntária registra a desconexão da própria sessão, evitando que a presença permaneça indevidamente ativa. A correção foi validada em partida real. A auditoria anterior registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
 Os resultados completos, as evidências e as limitações conhecidas estão em [modules/README.md](modules/README.md). As alterações da versão estão no [CHANGELOG](CHANGELOG.md).
 
@@ -40,7 +40,7 @@ A auditoria de navegador e integração é executada pelo workflow manual [brows
 
 Os demais comandos e detalhes da auditoria estão em [modules/README.md](modules/README.md).
 
-A manutenção de salas possui inspeção manual e um [workflow independente](.github/workflows/rooms-cleanup.yml) para inspeção automática. A exclusão é restrita ao Emulator. Consulte [modules/README.md](modules/README.md) para configurar a rotina.
+A manutenção de salas permite inspecionar e comparar backups locais. A exclusão seletiva pela ferramenta é restrita ao Firebase Emulator. Consulte [modules/README.md](modules/README.md) para os comandos.
 
 ## Organização do projeto
 

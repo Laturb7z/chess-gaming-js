@@ -1,9 +1,9 @@
 // Code Made By Laturb7z (Vitor Almeida)
 
-// Chess Gaming JS v1.1.1
+// Chess Gaming JS v1.2.0
 
-// Identificação do build efetivamente carregado pelo navegador.
-export const BUILD_FINGERPRINT = '7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112';
+// Identificação da build efetivamente carregada pelo navegador.
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
 
 import { expandOnlineTimeline, BUILD_FINGERPRINT as TIMELINE_BUILD_FINGERPRINT } from './systems/onlineTimeline.js';
 import { createPublicationGate, confirmsPublishedState, BUILD_FINGERPRINT as PUBLICATION_BUILD_FINGERPRINT } from "./systems/onlinePublication.js";

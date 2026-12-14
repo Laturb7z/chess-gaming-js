@@ -1,9 +1,9 @@
 // Code Made By Laturb7z (Vitor Almeida)
 
-// Chess Gaming JS v1.1.1
+// Chess Gaming JS v1.2.0
 
 // Fingerprint próprio do módulo.
-export const BUILD_FINGERPRINT = '7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112';
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
 
 // Chave exata, sem hash: tabuleiro, turno, direitos de roque e en passant legal.
 export function compactPositionKey(state) {

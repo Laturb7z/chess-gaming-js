@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyRoom, inspectRooms, roomsFromBackup, unknownFields, emulatorClient, removeSelected, inspectProduction, reviewLegacyRooms } from '../scripts/legacy-room-cleanup.mjs';
+import { classifyRoom, inspectRooms, roomsFromBackup, unknownFields, emulatorClient, removeSelected, reviewLegacyRooms } from '../scripts/legacy-room-cleanup.mjs';
 
 const now = 1_800_000_000_000;
 const old = now - 10 * 86_400_000;
@@ -97,65 +97,15 @@ test('presença positiva no registro do jogador impede candidatura', () => {
   assert.equal(classify(room), 'keep');
 });
 
-test('inspeção remota usa somente GET autenticado e retorna contagens sem dados pessoais', async () => {
-  const report = await inspectProduction('synthetic-token', { now, fetchImpl: async (url, opts) => {
-    assert.equal(url, 'https://chess-game-js-default-rtdb.firebaseio.com/rooms.json');
-    assert.equal(opts.method, 'GET');
-    assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
-    assert.equal(opts.redirect, 'error');
-    return new Response(JSON.stringify({ ABC123: waiting(), DEF456: { ...waiting(), status: 'ready' }, GHI789: {} }));
-  } });
-  assert.deepEqual(report, { days: 7, total: 3, keep: 1, review: 1, candidate: 1, byReason: [
-    { kind: 'candidate', reason: 'sala em espera expirada', count: 1 },
-    { kind: 'keep', reason: 'partida ativa ou recuperável', count: 1 },
-    { kind: 'review', reason: 'presença ou sessões sem comprovação', count: 1 }
-  ] });
-});
-
-test('inspeção remota sem token ou prazo válido não consulta o banco', async () => {
-  const fetchImpl = async () => assert.fail('requisição indevida');
-  for (const token of [undefined, '', 'invalid token']) await assert.rejects(inspectProduction(token, { fetchImpl }), /Token/);
-  await assert.rejects(inspectProduction('synthetic-token', { days: 0, fetchImpl }), /Prazo/);
-});
-
-test('erros remotos não expõem o corpo da resposta nem o token', async () => {
-  for (const status of [401, 403, 429, 500]) await assert.rejects(inspectProduction('synthetic-token', { fetchImpl: async () => new Response('segredo', { status }) }), new RegExp(`HTTP ${status}\\)\\.$`));
-  await assert.rejects(inspectProduction('synthetic-token', { fetchImpl: async () => { throw new Error('segredo'); } }), /Falha de comunicação/);
-  await assert.rejects(inspectProduction('synthetic-token', { fetchImpl: async () => new Response('segredo') }), /Resposta inválida/);
-});
-
-test('produção não aceita flags de remoção, origem alternativa ou seleção', async () => {
+test('modo remoto foi removido e é rejeitado antes de qualquer operação', async () => {
   const { spawnSync } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
   const script = fileURLToPath(new URL('../scripts/legacy-room-cleanup.mjs', import.meta.url));
-  for (const flag of ['--apply', '--emulator', '--rooms-only', '--ids=ABC123', '--save=backup.json', '--backup=backup.json']) {
-    const child = spawnSync(process.execPath, [script, '--production', flag], { encoding: 'utf8', env: { ...process.env, ROOMS_ACCESS_TOKEN: '' } });
+  for (const args of [[], ['--apply'], ['--emulator'], ['--rooms-only'], ['--ids=ABC123'], ['--save=backup.json'], ['--backup=backup.json'], ['--legacy-review', '--backup=backup.json'], ['--previous=backup.json']]) {
+    const child = spawnSync(process.execPath, [script, '--production', ...args], { encoding: 'utf8' });
     assert.equal(child.status, 1);
-    assert.match(child.stderr, /Produção permite somente inspeção/);
+    assert.match(child.stderr, /Opção inválida ou duplicada/);
   }
-});
-
-
-test('relatório remoto agrupa motivos sem expor identificadores ou campos recebidos', async () => {
-  const room = { ...waiting(), extraSecret: 'private-data' };
-  const rooms = { ABC123: room, DEF456: room, GHI789: { ...waiting(), status: 'ready' }, JKL012: waiting() };
-  const report = await inspectProduction('synthetic-token', { now, fetchImpl: async () => new Response(JSON.stringify(rooms)) });
-  assert.equal(report.total, 4);
-  assert.equal(report.byReason.reduce((sum, entry) => sum + entry.count, 0), report.total);
-  assert.deepEqual(report.byReason.filter(entry => entry.kind === 'review'), [
-    { kind: 'review', reason: 'campos fora do schema atual', count: 2 }
-  ]);
-  for (const kind of ['keep', 'review', 'candidate']) {
-    assert.equal(report.byReason.filter(entry => entry.kind === kind).reduce((sum, entry) => sum + entry.count, 0), report[kind]);
-  }
-  for (const secret of [...Object.keys(rooms), 'extraSecret', 'private-data', 'synthetic-token', white]) {
-    assert.ok(!JSON.stringify(report).includes(secret));
-  }
-});
-
-test('relatório remoto de coleção vazia não inventa motivos', async () => {
-  const report = await inspectProduction('synthetic-token', { now, fetchImpl: async () => new Response('null') });
-  assert.deepEqual(report, { days: 7, total: 0, keep: 0, review: 0, candidate: 0, byReason: [] });
 });
 
 const recoverableFinished = () => ({ ...terminal(), terminal: false, rejoinable: true,
@@ -235,16 +185,16 @@ test('datas incoerentes e identificadores inválidos não são tratados como evi
   assert.equal(report[1].id, '(identificador inválido)');
 });
 
-test('revisão de backups rejeita produção, Emulator e opções de exclusão', async () => {
+test('revisão de backups rejeita Emulator e opções de exclusão', async () => {
   const { spawnSync } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
   const script = fileURLToPath(new URL('../scripts/legacy-room-cleanup.mjs', import.meta.url));
-  for (const args of [['--legacy-review'], ...['--production', '--emulator', '--apply', '--ids=ABC123', '--save=backup.json'].map(flag => ['--legacy-review', '--backup=inexistente.json', flag])]) {
+  for (const args of [['--legacy-review'], ...['--emulator', '--apply', '--ids=ABC123', '--save=backup.json'].map(flag => ['--legacy-review', '--backup=inexistente.json', flag])]) {
     const child = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
     assert.equal(child.status, 1);
     assert.match(child.stderr, /Revisão de salas antigas exige backup local e somente leitura/);
   }
-  const child = spawnSync(process.execPath, [script, '--production', '--previous=backup.json'], { encoding: 'utf8' });
+  const child = spawnSync(process.execPath, [script, '--backup=atual.json', '--previous=backup.json'], { encoding: 'utf8' });
   assert.equal(child.status, 1);
   assert.match(child.stderr, /Backup anterior exige --legacy-review/);
 });

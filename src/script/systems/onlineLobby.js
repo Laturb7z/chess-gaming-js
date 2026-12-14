@@ -1,6 +1,6 @@
 // Code Made By Laturb7z (Vitor Almeida)
 
-// Chess Gaming JS v1.1.1
+// Chess Gaming JS v1.2.0
 
 import { runPublicationTransaction, samePublishedState, canRebaseInitialClock } from './onlinePublication.js';
 import { appendCompactOnlineTimeline, expandOnlineTimeline } from './onlineTimeline.js';
@@ -8,7 +8,7 @@ import { firebaseConfig } from './firebaseConfig.js';
 import { decideReconciliation } from './onlineReconciliation.js';
 
 // Identifica módulos de builds diferentes; não autentica clientes.
-export const BUILD_FINGERPRINT = '7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112';
+export const BUILD_FINGERPRINT = 'a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 

@@ -1,6 +1,6 @@
 // Code Made By Laturb7z (Vitor Almeida)
 
-// Chess Gaming JS v1.1.1
+// Chess Gaming JS v1.2.0
 
 import { planChess960Castle, applyChess960Castle } from './chess960.js';
 import { createChess960AttackEvaluator } from './chess960Attack.js';

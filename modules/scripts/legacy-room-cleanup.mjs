@@ -10,7 +10,6 @@ const MAX_BATCH = 25;
 const ROOM_ID = /^[A-Z0-9]{6}$/;
 const EMULATOR = 'http://127.0.0.1:9000';
 const NAMESPACE = 'demo-chess-audit';
-const PRODUCTION_ROOMS = 'https://chess-game-js-default-rtdb.firebaseio.com/rooms.json';
 const own = (obj, key) => Object.hasOwn(obj, key);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const present = value => value !== undefined && value !== null;
@@ -148,31 +147,6 @@ export function reviewLegacyRooms(rooms, previous = null, { now = Date.now(), da
   });
 }
 
-// A inspeção remota não possui operações de escrita nem segue redirecionamentos.
-export async function inspectProduction(token, { days = DEFAULT_DAYS, now = Date.now(), fetchImpl = fetch } = {}) {
-  if (typeof token !== 'string' || !token.trim() || /\s/.test(token)) throw new Error('Token OAuth ausente ou inválido.');
-  if (!Number.isSafeInteger(days) || days < 1 || days > 3650) throw new Error('Prazo inválido (1 a 3650 dias).');
-  let response;
-  try {
-    response = await fetchImpl(PRODUCTION_ROOMS, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(30_000) });
-  } catch { throw new Error('Falha de comunicação na inspeção remota.'); }
-  if (!response.ok) throw new Error(`Inspeção remota rejeitada (HTTP ${response.status}).`);
-  let report;
-  try { report = inspectRooms(await response.json(), { now, days }); }
-  catch { throw new Error('Resposta inválida na inspeção remota.'); }
-  const counts = { keep: 0, review: 0, candidate: 0 };
-  const reasons = new Map();
-  for (const { kind, reason } of report) {
-    counts[kind]++;
-    const key = `${kind}:${reason}`;
-    const entry = reasons.get(key) ?? { kind, reason, count: 0 };
-    entry.count++;
-    reasons.set(key, entry);
-  }
-  const byReason = [...reasons.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.reason.localeCompare(b.reason));
-  return { days, total: report.length, ...counts, byReason };
-}
-
 // A URL e o namespace são fixos; não há caminho para escrita em produção.
 export function emulatorClient(fetchImpl = fetch) {
   const request = async (id, method = 'GET', headers = {}) => {
@@ -228,7 +202,7 @@ function parseArgs(args) {
   const flags = new Set();
   const values = new Map();
   for (const arg of args) {
-    if (['--emulator', '--production', '--rooms-only', '--apply', '--legacy-review', '--help'].includes(arg)) {
+    if (['--emulator', '--rooms-only', '--apply', '--legacy-review', '--help'].includes(arg)) {
       if (flags.has(arg)) throw new Error('Opção duplicada.');
       flags.add(arg);
     } else {
@@ -243,7 +217,7 @@ function parseArgs(args) {
 async function main() {
   const { flags, values } = parseArgs(process.argv.slice(2));
   if (flags.has('--help')) {
-    console.log('Inspeção: --backup=/caminho/backup.json [--rooms-only] [--days=7]\nRevisão local: --legacy-review --backup=/caminho/atual.json [--previous=/caminho/anterior.json] [--rooms-only] [--days=7]\nEmulator: --emulator [--days=7]\nInspeção remota somente leitura: --production [--days=7] (ROOMS_ACCESS_TOKEN)\nLimpeza local: --emulator --apply --ids=ABC123,DEF456 --save=/caminho/backup-selecao.json');
+    console.log('Inspeção: --backup=/caminho/backup.json [--rooms-only] [--days=7]\nRevisão local: --legacy-review --backup=/caminho/atual.json [--previous=/caminho/anterior.json] [--rooms-only] [--days=7]\nEmulator: --emulator [--days=7]\nLimpeza local: --emulator --apply --ids=ABC123,DEF456 --save=/caminho/backup-selecao.json');
     return;
   }
   const local = flags.has('--emulator');
@@ -252,7 +226,7 @@ async function main() {
   const days = Number(values.get('days') ?? DEFAULT_DAYS);
   if (!Number.isSafeInteger(days) || days < 1 || days > 3650) throw new Error('Prazo inválido (1 a 3650 dias).');
   if (flags.has('--legacy-review')) {
-    if (!source || local || apply || flags.has('--production') || values.has('ids') || values.has('save')) throw new Error('Revisão de salas antigas exige backup local e somente leitura.');
+    if (!source || local || apply || values.has('ids') || values.has('save')) throw new Error('Revisão de salas antigas exige backup local e somente leitura.');
     const roomsOnly = flags.has('--rooms-only');
     const current = roomsFromBackup(JSON.parse(await readFile(source, 'utf8')), roomsOnly);
     const previousPath = values.get('previous');
@@ -270,16 +244,6 @@ async function main() {
     return;
   }
   if (values.has('previous')) throw new Error('Backup anterior exige --legacy-review.');
-  if (flags.has('--production')) {
-    if (local || source || apply || flags.has('--rooms-only') || values.has('ids') || values.has('save')) throw new Error('Produção permite somente inspeção.');
-    const report = await inspectProduction(process.env.ROOMS_ACCESS_TOKEN, { days });
-    console.log(`Inspeção remota — ${report.days} dias de inatividade.`);
-    console.log(`Total: ${report.total} | Preservar: ${report.keep} | Revisar: ${report.review} | Candidatas: ${report.candidate}`);
-    const labels = { keep: 'Preservar', review: 'Revisar', candidate: 'Candidatas' };
-    for (const { kind, reason, count } of report.byReason) console.log(`${labels[kind]} — ${reason}: ${count}`);
-    console.log('Somente leitura. Nenhuma alteração realizada.');
-    return;
-  }
   if (local === Boolean(source) || (local && flags.has('--rooms-only'))) throw new Error('Escolha --backup ou --emulator.');
   if (apply && (!local || !values.has('ids') || !values.has('save') || !process.stdin.isTTY || !process.stdout.isTTY)) throw new Error('Limpeza exige Emulator, seleção, backup e terminal interativo.');
   if (!apply && (values.has('ids') || values.has('save'))) throw new Error('Seleção e backup de remoção exigem --apply.');

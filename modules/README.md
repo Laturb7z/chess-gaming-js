@@ -1,12 +1,14 @@
-# Testes e auditorias
+# Chess Gaming JS — v1.2.0 | Stability Update
 
-Testes das regras do xadrez, da segurança e da estabilidade do PvP Online do Chess Gaming JS.
+## Testes e auditorias
+
+Documentação técnica dos testes das regras do xadrez, da segurança e da estabilidade do PvP Online. Consulte o [README principal](../README.md) e o [CHANGELOG](../CHANGELOG.md) para as funcionalidades e o histórico de versões.
 
 ## Estrutura
 
 - `tests/`: testes locais de lógica, regressão e regras
 - `audit-emulator/`: auditoria Firebase e integração entre clientes Node.js e Chromium
-- `scripts/`: geração e verificação do fingerprint dos módulos críticos
+- `scripts/`: geração e verificação do fingerprint dos módulos críticos, inspeção e comparação de backups de salas e limpeza seletiva no Emulator
 
 ## Testes locais
 
@@ -20,6 +22,7 @@ Requerem Node.js 22. Execute na raiz do projeto, sem instalar dependências adic
 | `npm run test:security` | Publicações, relógios e reconciliação |
 | `npm run test:extended` | Perft e validação de estados |
 | `npm run test:rooms` | Inspeção e limpeza seletiva de salas (testes locais) |
+| `npm run test:rooms:emulator` | Integração de manutenção de salas no Emulator (requer dependências e Java) |
 | `npm run test:browser-unit` | Testes locais da infraestrutura de navegador |
 | `node --test modules/tests/online-terminal-confirmation.mjs` | Confirmação REST de resultados, também incluída na suíte rápida |
 
@@ -37,7 +40,7 @@ O teste original de segurança foi repetido em produção, com escrita indevida 
 
 A investigação inicial registrou 8/8 verificações sintéticas e 8/8 verificações REST no Emulator. Os testes de confirmação terminal também cobrem o tratamento da saída, a confirmação do resultado e as ações do painel.
 
-A auditoria de navegador e a auditoria integrada da revisão anterior foram aprovadas. A correção da presença na saída voluntária requer nova execução. Os dados estão na seção [Resultados](#resultados).
+A auditoria de navegador e a auditoria integrada foram aprovadas antes da consolidação da v1.2.0. A correção da presença na saída voluntária também foi validada em partida real. Os dados estão na seção [Resultados](#resultados).
 
 A comparação de observações terminais locais e a correlação de identidade na classificação de divergências possuem limitações conhecidas.
 
@@ -65,7 +68,7 @@ O workflow manual [browser/audit test](../.github/workflows/browser-audit.yml) i
 | Job | Finalidade | Artifact |
 | --- | --- | --- |
 | `audit_preflight_browser` | Auditoria de navegador com Chromium e Playwright | `browser-audit-test` |
-| `audit_preflight_integrated` | Auditoria integrada e diferencial de quatro conjuntos de regras | `integrated-audit-test` |
+| `audit_preflight_integrated` | Auditoria integrada, diferencial de quatro conjuntos de regras e manutenção local de salas | `integrated-audit-test` |
 
 Os jobs são independentes. A auditoria integrada utiliza quatro instâncias isoladas e descartáveis do Emulator para comparar as regras. As fixtures não são utilizadas em produção.
 
@@ -217,7 +220,9 @@ As letras identificam os grupos de testes e os números identificam os casos. `p
 
 ## Resultados
 
-A auditoria da revisão anterior registrou 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
+### Auditoria consolidada — evidências históricas
+
+A auditoria registrada nos artifacts deste pacote obteve 175/175 resultados aprovados, sendo 45 de navegador e 130 integrados.
 
 | Verificação | Resultado |
 | --- | --- |
@@ -227,21 +232,33 @@ A auditoria da revisão anterior registrou 175/175 resultados aprovados, sendo 4
 | Integrada — Fase 2A | 40/40, código de saída 0 |
 | Integrada — Fase 2B | 42/42, código de saída 0 |
 | **Total consolidado** | **175/175** |
-| Suíte rápida | Aprovada, código de saída 0 |
-| Confirmação terminal e saída voluntária (build atual) | 31/31 |
-| Infraestrutura de navegador — testes unitários | 28/28 |
-| Manutenção de salas — testes locais | 26/26 |
-| Perft clássico e Chess960 | 12/12 |
-| Partidas simuladas | 420 |
-| Sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
-| Suíte estendida — revisão anterior | Aprovada, código de saída 0 |
-| Suíte estendida — revisão anterior | Última revalidação parcial por limite de tempo |
-| Revalidação integrada no Termux | 42/42 |
-| Validação pós-implantação | 9/9 escritas indevidas rejeitadas em produção |
 
 O total consolidado inclui resultados comparativos dos quatro conjuntos de regras, sem contabilizar os controles de preflight. Não representa 175 testes independentes únicos.
 
-Na última execução da suíte estendida, os testes perft e a validação dos sucessores legítimos foram concluídos antes do limite de tempo.
+### Validação local da v1.2.0
+
+| Verificação | Resultado |
+| --- | --- |
+| Suíte rápida | Aprovada, código de saída 0 |
+| Confirmação terminal e saída voluntária | 31/31 |
+| Infraestrutura de navegador — testes unitários | 28/28 |
+| Manutenção de salas — testes locais | 21/21 |
+| Perft clássico e Chess960 | 12/12 |
+| Partidas simuladas | 420 |
+| Sucessores legítimos | 96.945 aceitos, sem rejeições indevidas |
+| Adulterações genéricas nos testes de estados | 83.185/83.185 rejeitadas |
+| Suíte estendida | Aprovada, código de saída 0 |
+| Verificação do fingerprint | Aprovada |
+
+### Verificações complementares anteriores
+
+| Verificação | Resultado |
+| --- | --- |
+| Revalidação integrada no Termux | 42/42 |
+| Validação pós-implantação | 9/9 escritas indevidas rejeitadas em produção |
+| Presença na saída voluntária | Validada em partida real |
+
+Na v1.2.0, a suíte rápida e a suíte estendida foram concluídas localmente, ambas com código de saída 0. A execução final da auditoria de navegador, da auditoria integrada e da manutenção no Emulator deve ser confirmada no GitHub Actions antes da publicação da versão.
 
 ### Evidências
 
@@ -250,7 +267,7 @@ Os artifacts correspondem à auditoria anterior à correção da presença na sa
 - [browser-audit-test.zip](audit-emulator/browser/evidence/browser-audit-test.zip): 45 resultados aprovados, sem resultados ausentes, duplicados ou inesperados. PB05 e PB06 foram aprovados nas execuções complementares.
 - [integrated-audit-test.zip](audit-emulator/evidence/integrated-audit-test.zip): 130 resultados aprovados nos grupos A–F. Os quatro conjuntos de regras terminaram com código de saída 0. P08 e P10 passaram com os emuladores ativos.
 
-O artifact de navegador corresponde ao fingerprint anterior abaixo e ao hash das regras da Fase 2B. O novo build precisa ser revalidado.
+O artifact de navegador corresponde ao fingerprint anterior abaixo e ao hash das regras da Fase 2B. As auditorias posteriores à correção da presença foram aprovadas; as evidências incluídas aqui são históricas. A revalidação integrada do fingerprint da v1.2.0 deve ser realizada pelo workflow manual.
 
 **BUILD_FINGERPRINT das evidências anteriores:**
 
@@ -258,10 +275,10 @@ O artifact de navegador corresponde ao fingerprint anterior abaixo e ao hash das
 c8cc70c2e9b3be681a07033e2abf1b5a7728fa76a2085c71ebccd11c719b8785
 ```
 
-**BUILD_FINGERPRINT atual (auditoria pendente):**
+**BUILD_FINGERPRINT da v1.2.0:**
 
 ```
-7b035783693bea01ed28ee59e1ef581c8f549c593572d8adc4faa74db9d61112
+a2bd7d430ac437af63411082ed7112855de49de375a0388ea0da322b0836ebdf
 ```
 
 **SHA-256 das regras Firebase:**
@@ -297,65 +314,7 @@ Os quatro cenários foram aprovados com reconexão em uma sessão independente c
 
 Os testes de reconexão convencional (`full-close` e `half-open`) foram inconclusivos. Os resultados não garantem a recuperação em todas as condições reais de desconexão.
 
-## Manutenção e organização
-
-Os testes, fixtures, lockfiles e a instrumentação de auditoria foram preservados. Comentários redundantes e telemetria de desempenho desnecessária foram removidos.
-
-### Manutenção de salas
-
-O script `scripts/legacy-room-cleanup.mjs` inspeciona a coleção `rooms/` em backups JSON, no Firebase Emulator e em produção (somente leitura). A remoção é restrita ao Emulator local (`127.0.0.1:9000`, projeto `demo-chess-audit`). A inspeção de backups e os testes locais não exigem credenciais nem dependências adicionais na raiz.
-
-```bash
-npm run rooms:inspect -- --backup=/caminho/backup.json
-npm run rooms:inspect -- --emulator
-npm run test:rooms
-```
-
-Use `--rooms-only` se o JSON tiver sido exportado diretamente da coleção `rooms/`. O prazo padrão é de sete dias de inatividade (`--days=7`). A inspeção classifica cada sala como `keep` (preservar), `review` (revisar) ou `candidate` (candidata à remoção).
-
-Salas ativas, com jogadores presentes, reconexão ou ofertas pendentes são preservadas. Salas recuperáveis podem ser candidatas após o prazo apenas se a partida estiver encerrada, a saída for explícita e ambos os jogadores estiverem desconectados, com datas e resultado coerentes. Campos desconhecidos nas estruturas fechadas pelas regras atuais e dados ambíguos exigem revisão. A classificação estrutural não executa todas as expressões de validação das regras Firebase.
-
-Com o Emulator de teste ativo, selecione apenas os códigos elegíveis:
-
-```bash
-npm run rooms:cleanup -- --ids=ABC123,DEF456 --save="$HOME/backup-salas-emulator.json"
-```
-
-A remoção exige confirmação interativa (`LIMPAR EMULATOR`), backup da seleção em um arquivo novo, releitura e exclusão condicional por ETag. Alterações concorrentes impedem a exclusão. O limite é de 25 salas por execução. Substitua os códigos de exemplo pelos códigos do relatório.
-
-Não use backups antigos para substituir a coleção atual. A exclusão em produção não está disponível.
-
-### Revisão de salas antigas
-
-Compare backups locais sem alterar o Firebase:
-
-```bash
-npm run rooms:inspect -- --legacy-review --backup=/caminho/atual.json --previous=/caminho/anterior.json
-```
-
-O backup anterior é opcional. Use o mesmo formato nos dois arquivos (`--rooms-only` para exportações da coleção). O relatório local indica a idade da última data registrada e se o registro mudou entre as exportações. Salas antigas ou inalteradas não são necessariamente inativas; a classificação de remoção não muda. Não publique backups nem o relatório com códigos de salas.
-
-### Manutenção automatizada
-
-O workflow [rooms/cleanup](../.github/workflows/rooms-cleanup.yml) executa testes locais diariamente e pode inspecionar as salas de produção às 06:17 UTC (03:17 em Recife), na branch `main`. O relatório contém contagens por categoria e motivo, sem códigos de salas ou dados dos jogadores. A inspeção remota fica desabilitada até a configuração explícita.
-
-A execução manual no modo `emulator` valida a classificação, o backup, a exclusão condicional e a preservação de uma sala alterada durante a operação. O Emulator deve estar vazio e é descartado após a execução. Para executar localmente:
-
-```bash
-npm --prefix modules/audit-emulator ci
-npm run test:rooms:emulator
-```
-
-Antes de ativar a inspeção remota:
-
-1. Execute o modo `emulator` e confirme a aprovação.
-2. Configure [Workload Identity Federation](https://github.com/google-github-actions/auth#setup) no Google Cloud, com uma conta de serviço dedicada, somente com a função `roles/firebasedatabase.viewer`. Restrinja a identidade federada ao repositório, à branch `main` e ao workflow `rooms-cleanup.yml`. Não conceda funções de escrita ou administração.
-3. Em Settings → Secrets and variables → Actions → Variables, configure `ROOMS_WIF_PROVIDER` (identificador completo do provider) e `ROOMS_SERVICE_ACCOUNT` (e-mail da conta de serviço). Defina `ROOMS_INSPECTION_ENABLED=true` somente após validar a configuração.
-4. Execute manualmente o modo `inspect` na `main` e confira o resumo da Action. Para suspender a inspeção, altere `ROOMS_INSPECTION_ENABLED` para `false`.
-
-Não são necessárias chaves JSON permanentes. A inspeção usa um token OAuth temporário e uma leitura HTTPS da coleção `rooms/`, sem alterações no banco. A manutenção no Emulator foi validada em teste local e a autenticação de produção foi confirmada por inspeção somente leitura no GitHub Actions. A exclusão automática em produção permanece desabilitada e exige uma etapa separada de validação.
-
-## Integridade do build
+## Integridade da build
 
 Verificação do fingerprint dos cinco módulos críticos:
 
